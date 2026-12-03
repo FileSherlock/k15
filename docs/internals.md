@@ -467,9 +467,10 @@ machine running the curve formulas as programs, the three scalar multiplications
 their tables, the inversions. Its model asserts every bound. The asm side:
 - `fmul`: the 512-bit product (mulx with two carry chains, adcx/adox, a row per limb);
   then for 2^255 - 19 the part above 2^256 is folded back times 38, for P-256's p
-  and n come four rounds of Montgomery reduction and a subtraction by carry. A round for
-  p (-1/M is 1; M's limbs are all ones, half ones, zero and one) is a shift and one limb
-  product; for n, five. `fsqr`: the square from ten limb products (six doubled, four
+  and n come four rounds of Montgomery reduction and a subtraction by carry. For
+  p (-1/M is 1; M's limbs are all ones, half ones, zero and one) a round is two shifts
+  and six additions on four limbs, the four are written out, and the high half is added
+  after them; for n a round is five limb products, in a loop. `fsqr`: the square from ten limb products (six doubled, four
   squares); `fmul1`: times a one-limb number, from four. Both then reduce as `fmul` does.
 - `fas`: add or subtract, then both corrected values are computed and one of three is
   kept (cmov); for 2^255 - 19 (adding or subtracting 38) by the carry alone. A
@@ -481,7 +482,10 @@ their tables, the inversions. Its model asserts every bound. The asm side:
   `vm`: tools/gen.py writes ec.py's STEP25519 out as calls with their registers'
   addresses (`step.inc`, in `xdh`'s loop; `fas`'s add and subtract for 2^255 - 19
   are called directly as `fadd19` and `fsub19`), and JUMPH keeps each call off 32-byte
-  boundaries: 370 cycles a step (Ryzen 7 3800X, `make bench`), where `vm` takes 430.
+  boundaries: 370 cycles a step (Ryzen 7 3800X, `make bench`), where `vm` takes 430. In
+  this field the five routines leave rdi, rsi and rbx alone, so an address is loaded
+  only where it is not there already: 39 loads for the 18 calls. The ladder has 255
+  steps, from bit 254 (bit 255 of a clamped secret is 0, and its step changes nothing).
 - **The order of a program's operations is what it costs.** A multiplication is 21 limb
   products (16, plus 5 to fold), a squaring 15, and the processor's one multiplier takes
   one a cycle, followed by a tail of carries. So an operation takes as long as its
@@ -492,8 +496,8 @@ their tables, the inversions. Its model asserts every bound. The asm side:
 - Our key share uses a table of j 16^i B on edwards25519 (16 entries per nibble,
   98 KiB, built at boot), the signature's r = x(k G) one of (j + 1) 16^i G on
   P-256 (`KOFFV`: the offset taken off k first). `select` reads all 16 entries of a
-  nibble and masks, 32 bytes at a time, gathering in two registers since gathering in
-  memory waits on each store. The ladder swaps in 16-byte registers. Both X25519 results
+  nibble once, and takes or leaves each one's bytes by a mask (`pblendvb`), gathering in
+  four or six registers since gathering in memory waits on each store. The ladder swaps in 16-byte registers. Both X25519 results
   end in one division (`XPRE`, `inv`, `XPOST`) and `freeze`.
 - `stock` makes 64 k G at a time, with two inversions for all (`binv`); `sign` takes one
   r and one 1/k and needs four multiplications. The polling loops call `stock` when idle

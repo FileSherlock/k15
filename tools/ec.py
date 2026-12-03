@@ -291,13 +291,32 @@ def straight(prog):
     """A program for 2^255 - 19 as the instructions that do what `vm` would with it: for
     every operation its registers' addresses and a call. The ladder's step is in the image
     that way (tools/gen.py: step.inc): it runs 255 times a handshake, and fetching and
-    telling apart its 18 operations cost a seventh of them."""
+    telling apart its 18 operations cost a seventh of them. None of the five routines
+    changes edi, esi or ebx in this field, so an address is loaded only where it is not
+    there already (from one of the other two if it is in one: 2 bytes for 5), and a sum or
+    a product takes its two numbers in the order that loads less."""
     out = []
+    names = ("edi", "esi", "ebx")
+    have = [None, None, None]
+
+    def loads(want):
+        return sum(1 for r, v in want if have[r] != v)
+
+    def put(r, v):
+        if have[r] == v:
+            return
+        src = [names[i] for i in range(3) if have[i] == v]
+        out.append(f"        mov {names[r]}, " + (src[0] if src else f"REGS + {32 * v}"))
+        have[r] = v
+
     for i in range(0, len(prog) - 1, 2):
         b, a, dst, op = prog[i] & 15, prog[i] >> 4, prog[i + 1] & 15, prog[i + 1] >> 4
-        out += [f"        mov edi, REGS + {32 * dst}", f"        mov esi, REGS + {32 * a}"]
+        if op in (ADD, MUL) and loads([(1, b), (2, a)]) < loads([(1, a), (2, b)]):
+            a, b = b, a
+        put(0, dst)
+        put(1, a)
         if op != SQR:
-            out.append(f"        mov ebx, REGS + {32 * b}")
+            put(2, b)
         out.append("        JUMPH 5\n        call " + ("fadd19", "fsub19", "fmul", "fmul1", "fsqr")[op - 1])
     return "\n".join(out) + "\n"
 
@@ -469,7 +488,7 @@ class Machine:
         r[REG["E0"]] = u & ((1 << 255) - 1)         # (RFC 7748: the top bit is not part of u)
         self.run(INIT25519)
         x = REG["X"]
-        for i in reversed(range(256)):
+        for i in reversed(range(255)):
             bit = e >> i & 1
             if bit:
                 r[x:x + 4] = r[x + 2:x + 4] + r[x:x + 2]

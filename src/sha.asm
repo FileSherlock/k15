@@ -40,7 +40,8 @@ shaout: mov esi, SH
 .o:     lodsd
         bswap eax
         stosd
-        loop .o
+        dec ecx
+        jnz .o
         ret
 
 ; shaend: the state at SH takes in the ecx bytes at rsi, which end a message of edx bytes: the
@@ -73,7 +74,7 @@ shaend: push rdx
         mov esi, PADB
         mov edi, SH
         ; fall through
-        HOT 0x00FC00E4
+        HOT 0x007F007E
 ; shablk: the state at rdi (8 dwords) takes in the ecx blocks of 64 bytes at rsi (rsi moves
 ; on; ecx may be 0). Clobbers rax, rcx, rdx, rbx, rbp, r8-r15.
 ; a-h are eax ebx ecx edx r8d-r11d; the 64 words of the message schedule are on the stack.
@@ -89,6 +90,8 @@ shablk: test ecx, ecx
         mov r9d, [rdi+20]
         mov r10d, [rdi+24]
         mov r11d, [rdi+28]
+        mov ebp, ebx
+        xor ebp, ecx            ; b ^ c
         xor r15d, r15d          ; round
 .rnd:   cmp r15d, 16
         jae .sch
@@ -103,9 +106,9 @@ shablk: test ecx, ecx
         xor r12d, r13d
         add r12d, [rsp+r15*4-28]
         mov r13d, [rsp+r15*4-60]
-        rorx r14d, r13d, 7
-        rorx ebp, r13d, 18
-        xor r14d, ebp
+        rorx r14d, r13d, 11     ; (7 and 18 are 7 after 0 and 11)
+        xor r14d, r13d
+        rorx r14d, r14d, 7
         shr r13d, 3
         xor r14d, r13d
         add r12d, r14d
@@ -129,10 +132,9 @@ shablk: test ecx, ecx
         xor r13d, r14d
         rorx r14d, eax, 22
         xor r13d, r14d          ; S0(a)
-        mov r14d, eax
-        xor r14d, ebx
-        mov ebp, ebx
-        xor ebp, ecx
+        mov r14d, ebp           ; b ^ c: what a ^ b was a round ago
+        mov ebp, eax
+        xor ebp, ebx
         and r14d, ebp
         xor r14d, ebx           ; maj(a, b, c) = ((a ^ b) & (b ^ c)) ^ b
         add r13d, r14d          ; t2
@@ -171,22 +173,25 @@ hmac:
         rep movsb
         mov esi, ebx
         mov edi, HB
-        mov cl, 64
+        mov rdx, 0x3636363636363636
+        mov cl, 8               ; the key's four qwords, then four of nothing: each with the pad
 .k:     xor eax, eax
-        cmp cl, 32
+        cmp cl, 4
         jbe .z
-        lodsb
-.z:     xor al, 0x36
-        stosb
-        loop .k
+        lodsq
+.z:     xor rax, rdx
+        stosq
+        dec ecx
+        jnz .k
         pop rcx
         add ecx, 64
         mov esi, HB
         lea edi, [rsi+64]
         call sha256             ; inner hash
-        mov cl, 64
-.o:     xor byte [HB+rcx-1], 0x36 ^ 0x5c
-        loop .o
+        mov cl, 16
+.o:     xor dword [HB+rcx*4-4], 0x6A6A6A6A ; (0x36 ^ 0x5c: the other pad)
+        dec ecx
+        jnz .o
         mov cl, 96
         pop rdi
         call sha256             ; outer hash

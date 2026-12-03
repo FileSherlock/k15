@@ -50,15 +50,17 @@ xdh:    pushad
         mov esi, X_INIT25519
         call vm
         xor edx, edx            ; The ladder, from the top bit down. The two points change
-        mov ecx, 255            ; places when a bit differs from the one before it.
+        mov ecx, 254            ; places when a bit differs from the one before it.
 .l:     JUMPH 5                 ; (every jump of this loop is kept off the 32-byte boundaries
         test cl, 63             ; where it stands, by JUMPH: the routine may begin anywhere)
         jnz .step
         JUMPH 5
         call bdrain             ; (four times on the way: see `drain`)
-.step:  xor eax, eax
-        bt [E], ecx
-        adc eax, eax
+.step:  mov eax, ecx
+        shr eax, 5
+        mov eax, [E+rax*4]      ; (the 32 bits it is among)
+        shrx eax, eax, ecx
+        and eax, 1
         push rax
         push rcx
         xor edx, eax
@@ -88,7 +90,7 @@ xdh:    pushad
         popad
         ret
 
-        HOT 0xFFFFFFF8
+        HOT 0x7FFFFFF0
 ; cswap: swap (X, Y) with (Z, T) if edx = 1, not if edx = 0 (clobbers rcx, rdx, rdi,
 ; xmm0-xmm3)
 cswap:  neg edx
@@ -106,8 +108,9 @@ cswap:  neg edx
         pxor xmm2, xmm3
         movdqa [rdi], xmm1
         movdqa [rdi+64], xmm2
-        add rdi, 16
-        loop .s
+        add edi, 16
+        dec ecx
+        jnz .s
         ret
 
 ; freeze: the number at rsi (four limbs, below 2^256) mod 2^255 - 19, to rdi (which moves on)
@@ -377,44 +380,40 @@ comb:   xor eax, eax
         jb .w
         ret
 
-        HOT 0xE1FEE7FF
-; select: entry number edx of the 16 entries (ecx bytes each, a multiple of 32) at rsi to the
-; registers from E0 on. All 16 are read, and what is kept is picked with masks: which one it
-; was shows neither in time nor in what the cache holds. 32 bytes of an entry at a time,
-; gathered in two registers over the 16 (through memory, each of them waits for the store
-; before: 355 cycles where this takes 110). rsi moves on past the 16; clobbers rax, rdx,
-; rdi, r8, xmm0-xmm6.
-select: mov edi, REGS
-        movd xmm0, edx
-        pshufd xmm0, xmm0, 0    ; the number wanted
-        pcmpeqd xmm2, xmm2
-        psrld xmm2, 31          ; 1
-        xor eax, eax            ; where in an entry
-.u:     pxor xmm1, xmm1         ; the number of the entry at hand
-        pxor xmm5, xmm5
-        pxor xmm6, xmm6
-        lea r8, [rsi+rax]
+        HOT 0xE09FC1FF
+; select: entry number edx of the 16 entries (ecx bytes each: 64 or 96) at rsi to the
+; registers from E0 on. All 16 are read, and of each one every byte is taken or left
+; (pblendvb, by a mask that is all ones for the one wanted): which one it was shows neither
+; in time nor in what the cache holds. What the six registers held before does not matter:
+; one of the 16 is always taken. rsi moves on past the 16; clobbers rdx, rdi, xmm0-xmm8.
+select: movd xmm1, edx
+        pshufd xmm1, xmm1, 0    ; how many entries until the one wanted
+        pcmpeqd xmm2, xmm2      ; -1
         mov dl, 16
-.e:     movdqa xmm3, xmm1
-        pcmpeqd xmm3, xmm0      ; all ones for the one wanted
-        movdqa xmm4, [r8]
-        pand xmm4, xmm3
-        por xmm5, xmm4
-        pand xmm3, [r8+16]
-        por xmm6, xmm3
+.e:     pxor xmm0, xmm0
+        pcmpeqd xmm0, xmm1      ; all ones for the one wanted
         paddd xmm1, xmm2
-        add r8, rcx
+        pblendvb xmm3, [rsi]
+        pblendvb xmm4, [rsi+16]
+        pblendvb xmm5, [rsi+32]
+        pblendvb xmm6, [rsi+48]
+        cmp cl, 96              ; (no secret)
+        jb .n
+        pblendvb xmm7, [rsi+64]
+        pblendvb xmm8, [rsi+80]
+.n:     add rsi, rcx
         dec dl
         jnz .e
-        movdqa [rdi+rax], xmm5
-        movdqa [rdi+rax+16], xmm6
-        add eax, 32
-        cmp eax, ecx
-        jb .u
-        mov eax, ecx
-        shl eax, 4
-        add rsi, rax
-        ret
+        mov edi, REGS
+        movdqa [rdi], xmm3
+        movdqa [rdi+16], xmm4
+        movdqa [rdi+32], xmm5
+        movdqa [rdi+48], xmm6
+        cmp cl, 96
+        jb .r
+        movdqa [rdi+64], xmm7
+        movdqa [rdi+80], xmm8
+.r:     ret
 
         HOT 0x03000000
 ; vm: run the program at rsi in the field at rbp. Returns rsi = after the program; clobbers
@@ -548,43 +547,43 @@ fas:    cmp qword [rbp+F_INV], 0
 
 ; fmul: the four limbs at rdi = those at rsi times those at rbx in the field at rbp: mod
 ; 2^255 - 19, or divided by 2^256 mod M for the Montgomery fields; below 2^256 either way.
-; (Clobbers rax, rcx, rdx, rsi, r8-r15.)
-; ROW: %5:%4:%3:%2:%1 = %4:%3:%2:%1 + rdx * the four limbs at rsi, with two chains of
+; (Clobbers rax, rcx, rdx, rsi, r8-r15; for 2^255 - 19 not rsi: there `fmul`, `fsqr`,
+; `fmul1`, `fadd19` and `fsub19` all leave rdi, rsi and rbx as they were, which the
+; ladder's step counts on: tools/ec.py, straight().)
+; ROW: %5:%4:%3:%2:%1 = %4:%3:%2:%1 + rdx * the four limbs at %6, with two chains of
 ; carries at once (adcx, adox); %5 is not looked at before. (Clobbers rax, rcx.)
-%macro ROW 5
+%macro ROW 6
         xor %5, %5
-        mulx rcx, rax, [rsi]
+        mulx rcx, rax, [%6]
         adcx %1, rax
         adox %2, rcx
-        mulx rcx, rax, [rsi+8]
+        mulx rcx, rax, [%6+8]
         adcx %2, rax
         adox %3, rcx
-        mulx rcx, rax, [rsi+16]
+        mulx rcx, rax, [%6+16]
         adcx %3, rax
         adox %4, rcx
-        mulx rcx, rax, [rsi+24]
+        mulx rcx, rax, [%6+24]
         adcx %4, rax
         adox %5, rcx
         adc %5, 0
 %endmacro
-        HOT 0xFF00000F
-fmul:   mov r13, rsi
-        mov rsi, rbx
-        mov rdx, [r13]          ; the product, eight limbs, a row for each limb of the one
-        mulx r9, r8, [rsi]      ; factor: r8 r9 r10 r11 | r12 r14 r15 r13
-        mulx r10, rax, [rsi+8]
+        HOT 0x807F0003
+fmul:   mov rdx, [rsi]          ; the product, eight limbs, a row for each limb of the one
+        mulx r9, r8, [rbx]      ; factor: r8 r9 r10 r11 | r12 r14 r15 r13
+        mulx r10, rax, [rbx+8]
         add r9, rax
-        mulx r11, rax, [rsi+16]
+        mulx r11, rax, [rbx+16]
         adc r10, rax
-        mulx r12, rax, [rsi+24]
+        mulx r12, rax, [rbx+24]
         adc r11, rax
         adc r12, 0
-        mov rdx, [r13+8]
-        ROW r9, r10, r11, r12, r14
-        mov rdx, [r13+16]
-        ROW r10, r11, r12, r14, r15
-        mov rdx, [r13+24]
-        ROW r11, r12, r14, r15, r13
+        mov rdx, [rsi+8]
+        ROW r9, r10, r11, r12, r14, rbx
+        mov rdx, [rsi+16]
+        ROW r10, r11, r12, r14, r15, rbx
+        mov rdx, [rsi+24]
+        ROW r11, r12, r14, r15, r13, rbx
 .red:   mov rdx, [rbp+F_INV]    ; (`fsqr` and `fmul1` come here with their eight limbs)
         test rdx, rdx
         jnz .mont
@@ -613,19 +612,19 @@ fmul:   mov r13, rsi
         and eax, 38
         add r8, rax
         jmp .done
-.mont:  push r13                ; Montgomery: four times, add the multiple of M that makes
-        push r15                ; the lowest limb zero, and drop that limb (the high half
-        push r14                ; comes in from the stack, a limb at a time)
+.mont:  dec rdx                 ; Montgomery: four times, add the multiple of M that makes
+        jz .p                   ; the lowest limb zero, and drop that limb
+        push r13                ; (the high half comes in from the stack, a limb at a time)
+        push r15
+        push r14
         push r12
         lea rsi, [rbp+F_M]
         xor r14d, r14d          ; (the carry out of the top)
         mov r15b, 4
 .r:     mov rdx, r8
-        cmp qword [rbp+F_INV], 1
-        je .p
         imul rdx, [rbp+F_INV]
-        ROW r8, r9, r10, r11, r12
-.t:     mov r8, r9
+        ROW r8, r9, r10, r11, r12, rsi
+        mov r8, r9
         mov r9, r10
         mov r10, r11
         pop r11
@@ -638,7 +637,7 @@ fmul:   mov r13, rsi
         dec r15b
         jnz .r
         neg r14                 ; below 2^256 + M: if it left 2^256, take M off
-        mov r12, [rbp]
+.fix:   mov r12, [rbp]
         mov r13, [rbp+8]
         mov r15, [rbp+24]
         and r12, r14
@@ -654,16 +653,35 @@ fmul:   mov r13, rsi
         mov [rdi+16], r10
         mov [rdi+24], r11
         ret
-.p:     mov rax, r8             ; p of P-256, where -1/M is 1 and M is 2^64 - 1, 2^32 - 1, 0
-        shl rax, 32             ; and a limb to multiply by: the multiple is the lowest limb's,
-        mov rcx, r8             ; and with the limb it cancels it comes to that limb times
-        shr rcx, 32             ; 2^32 from the second limb on and times M's last from the
-        add r9, rax             ; fourth on
-        adc r10, rcx
-        mulx r12, rax, [rsi+24]
-        adc r11, rax
-        adc r12, 0
-        jmp .t
+; p of P-256, where -1/M is 1: the multiple is the lowest limb's, m. M is 2^256 - 2^224 +
+; 2^192 + 2^96 - 1, so with the limb it cancels m M comes to m 2^32 from the second limb on,
+; m (1 - 2^32) from the fourth on and m above it: shifts, no multiplication. The four limbs
+; stay below 2^256 after a round (they were, m M is below 2^64 M, and 2^256 - M is more
+; than 2^192), so the rounds are done on them alone and the high half is added at the end:
+; the sum `.r` comes to, with its one carry. PRED: %1 is the lowest limb, and holds the
+; highest after; rsi is 32.
+%macro PRED 4
+        shlx rax, %1, rsi
+        shrx rcx, %1, rsi
+        add %2, rax
+        adc %3, rcx
+        adc %4, %1
+        adc %1, 0
+        sub %4, rax
+        sbb %1, rcx
+%endmacro
+.p:     push 32
+        pop rsi
+        PRED r8, r9, r10, r11
+        PRED r9, r10, r11, r8
+        PRED r10, r11, r8, r9
+        PRED r11, r8, r9, r10
+        add r8, r12
+        adc r9, r14
+        adc r10, r15
+        adc r11, r13
+        sbb r14, r14
+        jmp .fix
 
         HOT 0x83FFFFFF
 ; fsqr: the four limbs at rdi = those at rsi, squared, in the field at rbp: what `fmul`

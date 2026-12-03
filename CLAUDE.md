@@ -20,16 +20,14 @@ when needed:
 - `tools/ec.py` (its docstring): the curve code's other half
 
 ## Decided with the user
-- This checkout (/home/jaguarm/code/k15) is the branch `dev`: the project is developed
-  further here, and stays minimalistic. What is added is added in the smallest form
-  that does its job, and nothing beside it. `main` is what the user has taken from
-  here.
+- This checkout (/home/jaguarm/code/k15) is the branch `main`: the project is developed
+  here, and stays minimalistic. What is added is added in the smallest form that does
+  its job, and nothing beside it.
 - **Security can never be lowered, only raised.** Everything behind TLS is in scope:
   anything a packet can make it do. Port 80 says one public thing to everyone.
-- Bytes: on this branch a feature is not stopped by what it costs, but it is
-  built to cost few, and what it costs is said ("Where it stands", `docs/commands.md`).
-  When the branch goes back to `main` the measure is connections per byte of image: a
-  feature has to pay for its bytes.
+- Bytes: the measure is connections per byte of image. A feature has to pay for its
+  bytes, it is built to cost few, and what it costs is said ("Where it stands",
+  `docs/commands.md`).
 - Scope: the best product in its niche, "a clunky, limited but fast and secure OS".
   A new image for every change of content or certificate is the point, not a defect.
 - TLS 1.3 only, one cipher: AES-128-GCM, which every TLS 1.3 client has (no
@@ -40,7 +38,7 @@ when needed:
 - The certificate chain stays at four certificates until the user says otherwise.
 - Ask before removing any of the TLS shortcuts listed in `docs/internals.md`.
 - Commit and push without asking: what has passed the tests below for its kind of change
-  goes onto `dev` and is pushed. Nothing goes from here to another branch without the
+  goes onto `main` and is pushed. Nothing goes from here to another branch without the
   user's word.
 - `hcloud` may be used to create, reset and delete servers (a load generator costs by
   the hour: delete it, then `hcloud server list`), in the project for trials only:
@@ -49,8 +47,8 @@ when needed:
 
 ## Where it stands
 - The system is 15,413 bytes. It asks for its address by DHCP; built with one (`IP=`,
-  `-i`) it has no DHCP client and is 14,899. With an IPv6 address as well (`IP6=`, `-6`:
-  it has to be told one) it is 16,069. (Between 74 and 92 of those bytes are padding
+  `-i`) it has no DHCP client and is 14,931. With an IPv6 address as well (`IP6=`, `-6`:
+  it has to be told one) it is 16,069. (Between 47 and 65 of those bytes are padding
   in front of the hot routines, which goes by what lies before them: `HOT`.)
 - It boots from BIOS, UEFI (`src/efi.asm`: 2,048 bytes of the disk, none of the
   system; tested with OVMF in QEMU, on no host yet) or GRUB, uses all the RAM and up to 4 processors,
