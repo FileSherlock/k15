@@ -99,8 +99,9 @@ pass 32; HMAC's pads eight bytes at a time 21; making only code executable 0.
   -showcerts`), and says whether it matches. It needs the assembler `made` names (NASM
   3.01).
 - `tools/repro.sh` alone (seconds; suite's `repro`): two builds under different folder,
-  umask, time zone, locale and file order are identical; the keyless one differs in 32
-  bytes only; the system part rebuilt from `made` matches.
+  umask, time zone, locale and file order are identical; a site packs the same under
+  another machine's /etc/mime.types; the keyless one differs in 32 bytes only; the
+  system part rebuilt from `made` matches.
 
 ## Packing
 

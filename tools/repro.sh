@@ -4,11 +4,12 @@
 #   tools/repro.sh                  (seconds; the suite's `repro`) The same site, certificate and
 #       settings are made into an image twice: in two folders, under another umask, in
 #       another time zone and language, the site's files copied in another order. The
-#       two must be the same bytes. Made a third time without the key (make KEYLESS=1:
-#       from the certificate alone), the image must differ in the key's 32 bytes and in
-#       nothing else, and its OUT/made must say the same three hashes. And the system
-#       part, made a fourth time from OUT/made and the certificate alone (below), must
-#       be the system part of the first.
+#       two must be the same bytes; so must a site packed under another machine's MIME
+#       table (its /etc/mime.types, mounted over this one's). Made a third time without
+#       the key (make KEYLESS=1: from the certificate alone), the image must differ in
+#       the key's 32 bytes and in nothing else, and its OUT/made must say the same three
+#       hashes. And the system part, made a fourth time from OUT/made and the
+#       certificate alone (below), must be the system part of the first.
 #   tools/repro.sh system MADE CHAIN.pem
 #       The system part of somebody else's image, made again here: MADE is that image's
 #       OUT/made (what its owner publishes: no secret is in it), CHAIN.pem the
@@ -66,6 +67,22 @@ make -s B="$T/one" CERT="$T/cert" SITE="$T/site" $SET >/dev/null || { echo "FAIL
 ( umask 027; TZ=Pacific/Kiritimati LC_ALL=C LANG=tr_TR.UTF-8 make -s B="$T/a/much/longer/path/two" CERT="$T/cert" SITE="$T/site2" $SET >/dev/null ) || { echo "FAIL the build"; exit 1; }
 check "the image is the same bytes, made twice (another folder, umask, time zone, language, order of files)" \
   "$(cmp -s "$T/one/os.bin" "$T/a/much/longer/path/two/os.bin" && cmp -s "$T/one/disk.img" "$T/a/much/longer/path/two/disk.img" && echo ok)"
+# Another machine's MIME table (its /etc/mime.types, mounted here over ours) packs a site the same
+mkdir -p "$T/mime/site" "$T/mime/here" "$T/mime/there"
+echo "<p>types</p>" > "$T/mime/site/index.html"
+echo "a type that only that table names" > "$T/mime/site/a.k15repro"
+echo "a type that it names otherwise than Python" > "$T/mime/site/a.deb"
+echo "application/x-k15-repro k15repro deb" > "$T/mime/mime.types"
+table=$(python3 -I -c 'import mimetypes, os; print(next((f for f in mimetypes.knownfiles if os.path.isfile(f)), ""))')
+python3 -B tools/pack.py "$T/mime/site" "$T/mime/here" >/dev/null || { echo "FAIL pack.py"; exit 1; }
+if [[ -n $table ]] && unshare -Urm true 2>/dev/null; then
+  unshare -Urm bash -c 'mount --bind "$1" "$2" && exec python3 -B tools/pack.py "$3" "$4"' - \
+    "$T/mime/mime.types" "$table" "$T/mime/site" "$T/mime/there" >/dev/null
+  check "another machine's MIME table (its $table) does not change how a site is packed" \
+    "$(cmp -s "$T/mime/here/site.bin" "$T/mime/there/site.bin" && cmp -s "$T/mime/here/site.json" "$T/mime/there/site.json" && echo ok)"
+else
+  echo "skip another machine's MIME table (this one has none, or no user namespaces to mount one in)"
+fi
 # Without the key
 mkdir -p "$T/pub" "$T/three"
 cp "$T/cert/server.pem" "$T/pub/"

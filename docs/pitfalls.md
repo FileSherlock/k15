@@ -167,7 +167,9 @@ One or two lines each. Add to it when something costs an hour; delete what stops
 - Which certificates a chain can do without depends on other people's trust stores,
   not this machine's.
 - Content-Type for extensions `pack.py` doesn't know comes from Python's own table, not
-  /etc/mime.types: otherwise the same site packs differently on another machine.
+  /etc/mime.types: otherwise the same site packs differently on another machine. A
+  `mimetypes.MimeTypes()` of its own has that table alone; `mimetypes.init([])` reads
+  /etc/mime.types all the same.
 - A rescue system's ssh host keys prove nothing, and neither does a key file (`openssl
   pkey -pubout` prints the public key written in it, unchecked): ask for a signature
   (`proves`). Until then, nothing secret goes to the machine.
