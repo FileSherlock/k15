@@ -99,6 +99,9 @@ check "the image make made is the shipped system ($v6) and what tools/mkimage.py
      cmp -s "$T/again" "$T/one/os.bin" && python3 tools/mkimage.py verify "$v6" "$T/one/os.bin" >/dev/null && echo ok)"
 check "  and the disk is boot.bin and efi.bin around it" \
   "$(python3 tools/mkdisk.py systems/boot.bin systems/efi.bin "$T/again" "$T/again.img" && cmp -s "$T/again.img" "$T/one/disk.img" && echo ok)"
+python3 tools/verifytest.py "$v6" "$T/one/os.bin" > "$T/verifytest.out"
+check "  and verify (and mkdisk) refuse it changed in any of $(grep -c refused "$T/verifytest.out") ways (tools/verifytest.py: port 80's answer, a response, an ETag, a path on the key; a chain not for it; ...)" \
+  "$(tail -1 "$T/verifytest.out" | grep -q '^all ok' && echo ok)"
 # Three other sites, certificates, names and addresses: the same system
 mkdir -p "$T/s1" "$T/s2" "$T/s3"
 echo "<p>one</p>" > "$T/s1/index.html"

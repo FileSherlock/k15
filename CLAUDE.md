@@ -53,7 +53,10 @@ when needed:
   with `D_LOW`; `DVER` changes when it does). A number that would cost a division or a
   test at run time is worked out by mkimage.py and is a field of its own; a bound the code
   relies on is pinned in os.asm and checked by the tool (`CHMAX`, `OBMAX`, the
-  transcript, `LOWMAX`, the ETag place). `make systems` must stay reproducible.
+  transcript, `LOWMAX`, the ETag place). `make systems` must stay reproducible. Every
+  number of the image's that the code reads through is followed by `tools/mkimage.py`'s
+  `check` (verify, make, mkdisk) to inside the part it is meant for: a new one gets a check
+  there and a case in `tools/verifytest.py`.
 
 ## Where it stands
 - The system is 15,360 bytes. It asks for its address by DHCP; made with one (`IP=`,

@@ -57,8 +57,15 @@ docs/server.md. Everything it makes is readable by its owner only (umask 077).
   that are shipped (none of the options below), in `systems/` as `x86-dhcp.bin`,
   `x86-dhcp-v6.bin`, `x86-fixed.bin`, `x86-fixed-v6.bin`, with `boot.bin`, `efi.bin` and
   `SHA256SUMS`. `tools/mkimage.py verify SYSTEM IMAGE` checks that an image is a system
-  byte for byte and that its descriptor is what the tool makes; it prints the descriptor.
-  The tool refuses a system of another descriptor version (SYSID), and addresses the
+  byte for byte, and behind it what the tool makes: every number of the descriptor and
+  the site's tables that the system reads through leads inside the site (port 80's
+  answer, the responses, their forms, 304s and ETags, the paths' records; the path table
+  has an empty place), EECERT is gen.py's and its first certificate is for the key, and
+  memory, addresses and the handshake buffer are as the length, the variant and the
+  chain make them; it prints the descriptor. `make` runs the same check on what it makes,
+  and `tools/mkdisk.py` takes no image that fails it. `tools/verifytest.py SYSTEM IMAGE`
+  (in `tools/repro.sh`) changes an image 24 ways, each of which must be refused. The
+  tool refuses a system of another descriptor version (SYSID), and addresses the
   system does not take.
 - `make B=dir CERT=dir NAME=n IP=a.b.c.d IP6=addr SITE=folder P80=redirect
   HSTS=seconds CACHE=seconds HEADERS='Name: value' COMPRESS=0` builds another image:

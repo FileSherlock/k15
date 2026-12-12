@@ -88,7 +88,11 @@ Read the part you are about to change; `tools/ec.py` has the curve code's other 
   that would cost a division or a test are worked out by the tool (`D_OBMAX_DIV_P80`,
   `D_P80_ROOM`, `D_HS_SHIFT`, `D_LOW`); the bounds the code counts on are pinned in both
   (os.asm refuses to assemble with others, the tool refuses an image that breaks them:
-  `CHMAX`, `OBMAX`, the transcript's 64 KiB, `LOWMAX`, the ETag place). `D_IP6S` is
+  `CHMAX`, `OBMAX`, the transcript's 64 KiB, `LOWMAX`, the ETag place). The code takes
+  the descriptor's numbers and the site's tables as they are (an offset is added to
+  `SITEV` in 32 bits), so `tools/mkimage.py`'s `check` (its `verify`; make and mkdisk run
+  it too) follows each to inside the site, and the key to EECERT's first certificate:
+  without that, an image could have port 80 send the key (`tools/verifytest.py`). `D_IP6S` is
   k15-arm's and unread here. Boot works out three things from it once: `SITEV`, `ATV`
   (where the site and its table of responses are read: in `IMGW`, below) and `HSSZ`.
 

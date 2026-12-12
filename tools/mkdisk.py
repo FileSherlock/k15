@@ -38,7 +38,7 @@ assert magic == 0x1BADB002 and (magic + flags + check) & 0xFFFFFFFF == 0 and fla
 assert header == load and 0x100000 <= load < 0x101000 and load <= entry < load + len(osbin), "where the image says it goes"
 desc = mkimage.locate(osbin)
 assert desc and mkimage.SYSID.unpack_from(osbin, desc - mkimage.SYSID.size)[5] == load, \
-    "a whole image of a k15 system (tools/mkimage.py), whose descriptor says it ends where it does"
+    "a whole image of a k15 system, and what tools/mkimage.py makes behind it (its verify: check)"
 sectors = -(-len(osbin) // 512)
 pieces = -(-sectors // 64) * 64                 # (it reads whole pieces: they must be there)
 efi = efi[:512] + struct.pack("<3I", load, entry, len(osbin)) + efi[524:]

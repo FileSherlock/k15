@@ -26,6 +26,20 @@ have to divide or test for at run time is worked out here, once (OBMAX_DIV_P80, 
 HS_SHIFT, LOW, BSSOFF, ROLAST). This file is the reference for k15-studio's port, which
 makes the same bytes.
 
+`verify` (check(); make() runs it on what it made, and tools/mkdisk.py takes no image that
+fails it) follows every number of the image's that the system reads through, and refuses an
+image unless each leads inside the part it is meant to: port 80's answer, every response
+(and its head), every path's record, the responses a request can get (the forms a response's
+flags name, and the 304s behind them, whose ETag is read at ETAG_AT) inside the site; the
+path table with an empty place (the walk ends there); the table of responses, as many as the
+largest of A_404, A_405, A_400 says, inside the site. And the rest as make() makes it: EECERT
+as gen.py makes it (EncryptedExtensions, a Certificate message of certificates), the first
+certificate for the key (unless the key is zeros: KEYLESS=1, an image to compare with that
+cannot sign), HS_SHIFT for the chain, the site right behind it to the image's end, memory
+(LOW, BSSOFF, ROLAST) where the image ends, and the addresses the variant takes. So no
+descriptor, table or chain can make the system send, compare or read anything but the site
+and the chain (the key, say). tools/verifytest.py tries 24 ways.
+
 The image holds the private key: it is written for its owner's eyes only (0600).
 """
 import ipaddress
@@ -57,6 +71,10 @@ OBMAX = 0x40000                         # the answer to a packet is built in so 
 LOWMAX = 768 << 20                      # an image ends below 2 MiB + LOWMAX (IMGW's room)
 ETAG_AT, ETAG_LEN = 33, 18              # where pack.py puts a 304's ETag
 MB2 = 0x200000
+EE = bytes([8, 0, 0, 2, 0, 0])          # EncryptedExtensions, empty: what EECERT begins with (gen.py)
+NRESP = 0x7FFF                          # responses at most (bit 15 of C_AS: only the head; pack.py's limit)
+N256 = 0xFFFFFFFF00000000FFFFFFFFFFFFFFFFBCE6FAADA7179E84F3B9CAC2FC632551   # P-256's n
+R = 1 << 256                            # the key is stored as d R mod n (tools/ec.py: Montgomery form)
 
 
 def die(msg):
@@ -190,6 +208,9 @@ def make(system, gen, ip=None, ip6=None):
              IP6S=ip6sum(our6) if ip6 else 0, HS_SHIFT=hs_shift(chain), LOW=low)
     img = system + DESC.pack(*(d[n] for n in NAMES)) + key + eecert + site
     assert len(img) == end
+    bad = check(sid, at, img)                           # (what verify would say of it: nothing)
+    if bad:
+        die("the image would not pass `verify`: " + "; ".join(bad))
     return img
 
 
@@ -198,46 +219,138 @@ def descriptor(img, at):
     return dict(zip(NAMES, DESC.unpack_from(img, at)))
 
 
-def whole(img, at, load):
-    """That the image whose system ends at `at` ends where its descriptor says, and that what
-    the descriptor says of memory is what an image of its length needs."""
-    d = descriptor(img, at)
-    return (d["ROLAST"] == len(img) - 1 - at and d["SITE_OFF"] == D_EECERT + d["EECERT_LEN"]
-            and at + d["SITE_OFF"] + d["SITE_LEN"] == len(img) and (d["LOW"], d["BSSOFF"]) == memory(load, len(img)))
+def chain_key(img, ee, chain, key):
+    """What is wrong with EECERT (chain bytes at ee) for the key (32 bytes, d R mod n): a
+    list. It must be what gen.py makes: EncryptedExtensions, then a Certificate message whose
+    every entry is a certificate (DER) without extensions, the first of them for this key (a
+    key of zeros, an image made KEYLESS=1 to compare with, cannot sign: it passes)."""
+    blob = img[ee:ee + chain]
+    if blob[:6] != EE or blob[6:7] != b"\x0b" or int.from_bytes(blob[7:10], "big") != chain - 10 \
+            or blob[10:11] != b"\0" or int.from_bytes(blob[11:14], "big") != chain - 14:
+        return ["EECERT is not EncryptedExtensions and a Certificate message of EECERT_LEN bytes"]
+    from cryptography import x509
+    from cryptography.hazmat.primitives.asymmetric import ec
+    certs, p = [], 14
+    while p < chain:
+        n = int.from_bytes(blob[p:p + 3], "big")
+        if p + 3 + n + 2 > chain or blob[p + 3 + n:p + 5 + n] != b"\0\0":
+            return ["EECERT's certificate list is not entries of a certificate and no extensions"]
+        try:
+            certs.append(x509.load_der_x509_certificate(blob[p + 3:p + 3 + n]))
+        except ValueError:
+            return ["EECERT holds something that is no certificate (entry %d)" % len(certs)]
+        p += 5 + n
+    if not certs:
+        return ["EECERT has no certificate"]
+    k = int.from_bytes(key, "little")
+    if k:
+        d = k * pow(R, -1, N256) % N256
+        pub = certs[0].public_key()
+        if k >= N256 or not d or not isinstance(pub, ec.EllipticCurvePublicKey) or pub.curve.name != "secp256r1" \
+                or ec.derive_private_key(d, ec.SECP256R1()).public_key().public_numbers() != pub.public_numbers():
+            return ["the key is not the one of EECERT's first certificate"]
+    return []
+
+
+def check(sid, at, img):
+    """What is wrong with the image's own part (img from `at`, DESC, on) for the system sid
+    says: a list, empty if it is what make() makes of some chain, key, site and addresses.
+    Everything the code reads through a number of the image's is followed (src/os.asm:
+    D_...): it must lie inside the part it is meant to (the chain, the site), so that no
+    number makes the system send, compare or read anything else (the key, say)."""
+    if len(img) < at + D_EECERT:
+        return ["it ends before its descriptor and key do"]
+    d, bad, flags, total = descriptor(img, at), [], sid["flags"], len(img)
+    u32 = lambda o: int.from_bytes(img[o:o + 4], "little")
+    u16 = lambda o: int.from_bytes(img[o:o + 2], "little")
+    if any(img[at + 73:at + 76]):
+        bad.append("the descriptor's zeros are not zeros")
+    # what memory looks like: where the image ends (`start`)
+    if d["ROLAST"] != total - 1 - at or (d["LOW"], d["BSSOFF"]) != memory(sid["load"], total):
+        bad.append("ROLAST, LOW, BSSOFF: not where the image ends")
+    elif d["LOW"] > LOWMAX:
+        bad.append("the image ends %d MiB beyond 2 MiB: no more than %d" % (d["LOW"] >> 20, LOWMAX >> 20))
+    # the addresses: those the variant has, and no others
+    if bool(d["OURIP"]) != bool(flags & F_OURIP):
+        bad.append("OURIP: %s" % ("none, for a system that has one of its own" if flags & F_OURIP else "one, for a system that asks by DHCP"))
+    if any(d["IP6"]) != bool(flags & F_OURIP6):
+        bad.append("IP6: %s" % ("none, for a system with IPv6" if flags & F_OURIP6 else "one, for a system without IPv6"))
+    if d["IP6S"] != (ip6sum(d["IP6"]) if any(d["IP6"]) else 0):
+        bad.append("IP6S is not the sum of IP6")
+    # the chain: as gen.py makes it, for this key, short enough for the transcript, its buffer
+    chain, ee = d["EECERT_LEN"], at + D_EECERT
+    if not 14 <= chain <= TRANSCRIPT - REST or ee + chain > total:
+        return bad + ["EECERT_LEN %d: 14 up to %d, inside the image" % (chain, TRANSCRIPT - REST)]
+    bad += chain_key(img, ee, chain, img[at + D_KEY:at + D_EECERT])
+    if d["HS_SHIFT"] != hs_shift(chain):
+        bad.append("HS_SHIFT %d, for a chain that takes %d" % (d["HS_SHIFT"], hs_shift(chain)))
+    # the site: right behind the chain, to the image's end
+    n, site = d["SITE_LEN"], ee + chain
+    if d["SITE_OFF"] != D_EECERT + chain or site + n != total:
+        return bad + ["SITE_OFF, SITE_LEN: not the site right behind the chain, to the image's end"]
+    # port 80's answer (`respond`): inside the site, and the numbers that go by its length
+    p80 = d["P80_LEN"]
+    if not 1 <= p80 < OBMAX or d["P80_OFF"] + p80 > n:
+        bad.append("P80_OFF, P80_LEN: 1 up to %d bytes inside the site" % (OBMAX - 1))
+    elif (d["OBMAX_DIV_P80"], d["P80_ROOM"]) != (OBMAX // p80, max(0, 4096 - p80)):
+        bad.append("OBMAX_DIV_P80, P80_ROOM: not what P80_LEN makes")
+    # the tables (pack.py): the path table, then the responses, 16 bytes each, the last of
+    # them the 400 (so many as A_40x say: 0 up to the largest); each response inside the site
+    mask, at_off, nresp = d["PT_MASK"], d["AT_OFF"], max(d["A_404"], d["A_405"], d["A_400"]) + 1
+    if mask & (mask + 1) or at_off != (mask + 1) * 8 or nresp > NRESP or at_off + 16 * nresp > n:
+        return bad + ["PT_MASK, AT_OFF, A_40x: not a path table and a table of up to %d responses inside the site" % NRESP]
+    resp = [struct.unpack_from("<IIII", img, site + at_off + 16 * i) for i in range(nresp)]
+    for i, (off, length, head, _) in enumerate(resp):
+        if off + length > n or head > length:
+            return bad + ["response %d is not inside the site (its head inside it)" % i]
+    # the path table (`record`): the walk ends at an empty place; a path's record is inside the
+    # site, and so is every response its request can get (`pick`: the forms its flags name,
+    # two and four on, and with flag 8 behind each the 304, whose ETag is read where pack.py
+    # puts it)
+    empty = False
+    for slot in range(mask + 1):
+        off = u32(site + 8 * slot + 4)
+        if not off:
+            empty = True
+            continue
+        if off + 4 > n or off + 4 + u16(site + off + 2) > n:
+            return bad + ["path table place %d: its record is not inside the site" % slot]
+        r = u16(site + off)
+        fl = resp[r][3] if r < nresp else 0
+        forms = [r] + ([r + 2] if fl & 6 else []) + ([r + 4] if fl & 4 else [])
+        if any(f + (1 if fl & 8 else 0) >= nresp for f in forms):
+            return bad + ["path table place %d: response %d (or a form of it) is not in the table" % (slot, r)]
+        if fl & 8 and any(resp[f + 1][1] < ETAG_AT + ETAG_LEN for f in forms):
+            return bad + ["path table place %d: a 304 of response %d is too short for its ETag" % (slot, r)]
+    if not empty:
+        bad.append("the path table has no empty place: a path that is not there would be looked for for ever")
+    return bad
 
 
 def locate(img):
     """Where the system of an image ends (DESC), found from the image alone: the SYSID in front
-    of a descriptor that says where the image ends, and does (tools/mkdisk.py). None if none."""
+    of an image's own part that passes `check` (tools/mkdisk.py). None if there is none."""
     p = img.find(MAGIC, 0x1000 - SYSID.size)
     while 0 <= p <= 0x10000:
         at = p + SYSID.size
-        magic, ver, _, _, _, load, _ = SYSID.unpack_from(img, p)
-        if ver == DVER and at + D_EECERT <= len(img) and whole(img, at, load):
+        magic, ver, flags, _, _, load, _ = SYSID.unpack_from(img, p)
+        if ver == DVER and not check(dict(flags=flags, load=load), at, img):
             return at
         p = img.find(MAGIC, p + 1)
     return None
 
 
 def verify(system, img):
-    """That img is system, with nothing changed and nothing behind it but what make() puts
-    there; the descriptor."""
+    """That img is system, with nothing changed, and behind it what make() puts there (check);
+    the descriptor. Exits with what is wrong."""
     sid = sysid(system)
     at = len(system)
     if img[:at] != system:
         die("the image's first %d bytes are not the system's" % at)
-    if len(img) < at + D_EECERT or not whole(img, at, sid["load"]):
-        die("the descriptor does not say where the image ends, or what it needs of memory")
-    d = descriptor(img, at)
-    if bool(d["OURIP"]) != bool(sid["flags"] & F_OURIP) or any(d["IP6"]) != bool(sid["flags"] & F_OURIP6) \
-            or d["IP6S"] != (ip6sum(d["IP6"]) if any(d["IP6"]) else 0):
-        die("the descriptor's addresses are not the ones this system takes")
-    if d["HS_SHIFT"] != hs_shift(d["EECERT_LEN"]) or d["EECERT_LEN"] + REST > TRANSCRIPT \
-            or not 1 <= d["P80_LEN"] < OBMAX or d["OBMAX_DIV_P80"] != OBMAX // d["P80_LEN"] \
-            or d["P80_ROOM"] != max(0, 4096 - d["P80_LEN"]) or d["AT_OFF"] != (d["PT_MASK"] + 1) * 8 \
-            or d["PT_MASK"] & (d["PT_MASK"] + 1) or img[at + 73:at + 76] != bytes(3):
-        die("the descriptor is not what this tool makes of its chain and site")
-    return sid, d
+    bad = check(sid, at, img)
+    if bad:
+        die("the image is the system, but behind it: " + "; ".join(bad))
+    return sid, descriptor(img, at)
 
 
 def main(argv):
