@@ -126,7 +126,7 @@ CASES = [
     ("a path's response not in the table", lambda i: poke(i, SITE + a_path(8)[1], "<H", NRESP)),
     ("a path's response whose forms are not in the table", form_beyond),
     ("a path table without an empty place", full_table),
-    ("a table of responses beyond the site (A_400)", lambda i: with_desc(i, A_400=(N - D0["AT_OFF"]) // 16 + 1)),
+    ("a table of responses beyond the site (A_400)", lambda i: with_desc(i, A_400=min((N - D0["AT_OFF"]) // 16 + 1, 0xFFFF))),
     ("EECERT that is not EncryptedExtensions", lambda i: poke(i, AT + m.D_EECERT, "B", 9)),
     ("EECERT with a certificate that is not one", other_chain_byte),
     ("a key that is not the certificate's", other_key),
