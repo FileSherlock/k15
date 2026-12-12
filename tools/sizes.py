@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Per-routine byte counts from a NASM listing (nasm -l): span of each top-level label.
-Usage: sizes.py build/os.lst [top-N]"""
+Usage: sizes.py build/sys/system.lst [top-N]"""
 import re
 import sys
 

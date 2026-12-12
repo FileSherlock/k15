@@ -8,9 +8,14 @@ start, in a partition of this type, 0xEF). The boot sector reads the image by it
 sectors, which lie one after the other, and knows of no file system; the EFI
 application asks the firmware for the file. So the image is on the disk once.
 
+BOOT and EFI are the same for every system and image (make systems ships them beside the
+systems); OS is an image (tools/mkimage.py: a system, and behind it the descriptor, the
+key, the chain and the site), and only a whole one is taken: its descriptor has to say
+that it ends where it does. This file is the reference for k15-studio's port.
+
 Both are told what the image's multiboot header says (where it is loaded: 1 MiB and a
-few bytes, so that its code ends where a page does; and where it is entered) and how
-long it is: the boot sector in the twenty bytes before its partition table (the sector
+few bytes, so that its system's code ends where a page does; and where it is entered) and
+how long it is: the boot sector in the twenty bytes before its partition table (the sector
 the image begins at first, and its length in sectors: src/boot.asm reads the sectors in
 pieces of 64), the EFI application in the first twelve of its code.
 
@@ -18,8 +23,12 @@ No GPT: its second copy would have to lie at the end of whatever disk the image 
 written to, where `k15` keeps who a machine is; and firmware has to know a partition
 table of this kind as well. The disk is 8 MiB at least (sparse): SeaBIOS won't boot one
 of a few KiB. Nothing in it says when or where it was made."""
+import os
 import struct
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import mkimage  # noqa: E402
 
 boot, efi, osbin = (open(p, "rb").read() for p in sys.argv[1:4])
 assert len(boot) == 512 and boot[510:] == b"\x55\xaa" and boot[420:510] == bytes(90), "boot sector"
@@ -27,6 +36,9 @@ assert efi[:2] == b"MZ" and len(efi) % 512 == 0 and efi[512:524] == bytes(12), "
 magic, flags, check, header, load, _, _, entry = struct.unpack("<8I", osbin[:32])
 assert magic == 0x1BADB002 and (magic + flags + check) & 0xFFFFFFFF == 0 and flags & 0x10000, "the image's multiboot header"
 assert header == load and 0x100000 <= load < 0x101000 and load <= entry < load + len(osbin), "where the image says it goes"
+desc = mkimage.locate(osbin)
+assert desc and mkimage.SYSID.unpack_from(osbin, desc - mkimage.SYSID.size)[5] == load, \
+    "a whole image of a k15 system (tools/mkimage.py), whose descriptor says it ends where it does"
 sectors = -(-len(osbin) // 512)
 pieces = -(-sectors // 64) * 64                 # (it reads whole pieces: they must be there)
 efi = efi[:512] + struct.pack("<3I", load, entry, len(osbin)) + efi[524:]

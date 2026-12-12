@@ -3,8 +3,8 @@
 Read the part you are about to change; `tools/ec.py` has the curve code's other half.
 
 ## Layout
-- `src/os.asm` and the files it includes: everything after the loader, with the site
-  appended (`incbin`). One assembly unit; its files, in image order: `os.asm` (addresses,
+- `src/os.asm` and the files it includes: the system, everything after the loader but
+  what is the image's own (behind it: below). One assembly unit; its files, in image order: `os.asm` (addresses,
   macros, SHA-256 constants, the other processors' first steps, read-only data),
   `start.asm` and `setup.asm` (start-up), `poll.asm` (polling loops, rings, the card),
   `tcp.asm`, `ip6.asm`, `send.asm` (`sm`, `geom`, `sendseg`, `sendrun`), `request.asm`
@@ -66,21 +66,44 @@ Read the part you are about to change; `tools/ec.py` has the curve code's other 
   subtracted) gets further. `tcp_send` splits an answer into segments, `tcp_seg` builds
   and sends one. Inside `tcp`: `.walk` (records), `.tx` (a response being sent).
 - `tools/gen.py` makes `build/*.inc` from the certificate, curve programs and constants
-  (`docs/server.md`), `tools/pack.py` the site's `build/site.bin` and `site.inc`. Other
-  tools, tests and benchmarks: `docs/commands.md`; not described there: `tools/made.py`
-  (writes `build/made`), `tools/k15test.sh` (the `k15` tool's test), `tools/tlsclient.py`
-  (shared TLS client code), `tools/certerr.py` (for the browser checks), `test/asm.h`
-  (the asm's C interface).
-- The key is 32 bytes of the image (64 behind `EDC`: d R mod n), and nothing else in the
-  image depends on it. The system depends on the site only through the numbers in
-  site.inc, and on the build machine only through the assembler.
+  (`docs/server.md`; `--public`: the system's part alone, `build/sys/`), `tools/pack.py`
+  the site's `build/site.bin` and `site.inc`. Other tools, tests and benchmarks:
+  `docs/commands.md`; not described there: `tools/made.py` (writes `build/made`),
+  `tools/k15test.sh` (the `k15` tool's test), `tools/tlsclient.py` (shared TLS client
+  code), `tools/certerr.py` (for the browser checks), `test/asm.h` (the asm's C interface).
+- **The system and the image.** What is assembled is the system (`build/sys/system.bin`):
+  the code, then its read-only constants, ending with `SYSID` (16 bytes: "k15x", the
+  descriptor's version `DVER`, the variant's flags, pack.py's ETag place, the load address,
+  `LOWMAX`). It is the same bytes for every site, certificate, key and address; there are
+  four, by whether the image has an IPv4 address of its own (`OURIP`, else the DHCP client)
+  and IPv6 (`OURIP6`): `make systems`. `tools/mkimage.py` makes an image of one:
+  the system, then at `codend` (= `DESC`) the descriptor (80 bytes), the key (32), EECERT,
+  the site, with nothing between (what k15-studio does too). The key is those 32 bytes, and
+  nothing else in the image depends on it.
+- **The descriptor** (`D_...` in os.asm, the same layout in mkimage.py and k15-arm's, with
+  `D_LOW` in arm's spare bytes): our addresses (`D_OURIP`, `D_IP6`), the chain's length,
+  where the site and its tables are and what port 80 says, the 404/405/400 responses, a
+  handshake buffer's size (`D_HS_SHIFT`), and what memory looks like (`D_LOW`, `D_BSSOFF`,
+  `D_ROLAST`). The code reads it where it lies: `[DESC + D_...]`, RIP-relative. Numbers
+  that would cost a division or a test are worked out by the tool (`D_OBMAX_DIV_P80`,
+  `D_P80_ROOM`, `D_HS_SHIFT`, `D_LOW`); the bounds the code counts on are pinned in both
+  (os.asm refuses to assemble with others, the tool refuses an image that breaks them:
+  `CHMAX`, `OBMAX`, the transcript's 64 KiB, `LOWMAX`, the ETag place). `D_IP6S` is
+  k15-arm's and unread here. Boot works out three things from it once: `SITEV`, `ATV`
+  (where the site and its table of responses are read: in `IMGW`, below) and `HSSZ`.
 
 ## Memory
 What the page tables map (`start`):
-- **The first 18 MiB, identity-mapped:**
+- **The first 2 MiB, identity-mapped:**
   - 0: the frame being handled (`FR`), as received: its fields are the packet's variables
     (`P_SEQ` and so on), one displacement from ebx = 0
-  - 1 MiB + `DELTA` (below): the image, up to 1 MiB of it
+  - 1 MiB + `DELTA` (below): the image; its descriptor, key and chain always lie here
+- **2 MiB to 18 MiB (`FIXEND`): what is ours**, at these addresses whatever the image's
+  length: in RAM it lies `D_LOW` higher (the image's tail beyond 2 MiB, in whole 2 MiB
+  pages: 0 for most), and the page tables put it back here. So every address the code has
+  for it is a number fixed when the system is assembled. What is told the card (its rings
+  and buffers, in `setup` and `txgo`), the processor (the page tables) and `tramp` (`APCR3`)
+  is where it is in RAM: `D_LOW` added.
   - 2 MiB: buffers and variables (`BSS`; `OB` is our answer to one packet); the stack
     grows down from 4 MiB
   - 4 MiB: virtio rings (`VQ`), then the page tables
@@ -90,34 +113,38 @@ What the page tables map (`start`):
   - 9 MiB: the other processors' page tables; 10 MiB: their memory
   - 16 MiB: buffers for frames the card segments (`BIGB`: 8 of 64 KiB for each of
     four processors), here because the device needs physical addresses
-- An image larger than 1 MiB moves everything above it up, in whole 2 MiB pages
-  (`LOW`, known at assembly time from pack.py). "2 MiB" here and in the source means
-  2 MiB + LOW. An image can be up to 768 MiB.
+- **18 MiB (`IMGW`): the image once more**, from address 0 to its end in RAM (2 MiB +
+  `D_LOW`), in 2 MiB pages, read-only and not executable. The site is read here
+  (`SITEV`), all of it in one piece however long it is. Room for 770 MiB (`LOWMAX`): an
+  image can be up to 768 MiB.
 - Permissions: the first 2 MiB use 4 KiB pages. Low memory is data (writable, never
   executable), except the page the other processors start in (code). The image's code
   pages are executable and read-only, the rest read-only. Everything from BSS up, in
-  2 MiB pages, is data. `CR0.WP` is set after start-up's last write to a read-only
-  page (the copy of `tramp`).
-- **Where the code ends, a page ends** (`DELTA`, `codend`). The image is code followed by
-  read-only data (constants, the key, the certificates, the site) with nothing between,
-  and execution is controlled per page. So the image is loaded `DELTA` bytes above
-  1 MiB (its header says where; `org`), which puts a page boundary exactly at the end
-  of the code: no padding, and no constant, key, certificate or site byte in an
-  executable page (the Makefile finds it with a first assembly: `OUT/delta`). `DELTA` is
-  a multiple of 64, so alignment in the image is alignment in memory (`HOT`). The up to
-  63 bytes this leaves are filled by `tramp`, the other processors' first code: the last
-  of the code, it only runs from its copy, so the boundary may fall inside it (before
-  `xend`). `codend` refuses to assemble with any other value.
+  2 MiB pages, is data, and the window `IMGW` is read-only. `CR0.WP` is set after
+  start-up's last write to a read-only page (the copy of `tramp`).
+- **Where the code ends, a page ends** (`DELTA`, `xend`). The image is code followed by
+  read-only data (the system's constants, the descriptor, the key, the certificates, the
+  site) with nothing between, and execution is controlled per page. So the system is
+  loaded `DELTA` bytes above 1 MiB (its header says where; `org`), which puts a page
+  boundary exactly at the end of the code: no padding, and no constant, key, certificate
+  or site byte in an executable page (the Makefile finds it with a first assembly:
+  `OUT/sys/delta`, once for each system: nothing of a site moves it). `DELTA` is a
+  multiple of 64, so alignment in the image is alignment in memory (`HOT`). The up to 63
+  bytes this leaves are filled by `tramp`, the other processors' first code: the last of
+  the code, it only runs from its copy, so the boundary may fall inside it (before
+  `xend`). The constants that follow refuse to assemble with any other value.
 - **What executable pages hold**: the image's code, the loader's 32-byte header in front
   of it, and before that the `DELTA` bytes from 1 MiB on, zeroed by `start` (a
   loader's leftovers); at 0x8000, the copy of `tramp` with its ten bytes of data (a
   counter and its segment values), then zeros (`start` zeroes the image's last piece,
   which the boot sector read through that page). The page `src/efi.asm` wrote in is data,
   or zeroed with 0x8000 if it is that page. Tested by `tools/wxtest.sh`.
-- **The table space**, from 18 MiB up: every 2 MiB of RAM the memory map calls
-  available, concatenated (on the server, the rest of the 2 GiB below 4 GiB, then
-  everything above). Boot divides it, with n a power of two (one mask, `HSMASK`):
-  - n handshake buffers (about 1/32 of it) and n 2 KiB places for early segments (1/64)
+- **The table space**, from 788 MiB (`TABV`) up: every 2 MiB of RAM the memory map calls
+  available above what is ours in RAM (18 MiB + `D_LOW`), concatenated (on the server, the
+  rest of the 2 GiB below 4 GiB, then everything above). Boot divides it, with n a power
+  of two (one mask, `HSMASK`):
+  - n handshake buffers (about 1/32 of it; each `HSSZ`: 4 to 64 KiB, by the chain) and n
+    2 KiB places for early segments (1/64)
   - 4 n recent SYNs (128 bytes each, plus a dword for the time: `tnote`)
   - for each of four processors, a ring of n 2 KiB frames (`drain`) and a queue of 4 n
     64-byte entries for connections waiting for an ack (`tarm`)

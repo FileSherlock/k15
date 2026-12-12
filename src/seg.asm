@@ -5,8 +5,9 @@
 respond:
         push rsi
         push rcx
-        mov esi, SITE + P80_OFF
-        mov ecx, P80_LEN
+        mov esi, [SITEV]
+        add esi, [DESC+D_P80_OFF]
+        mov ecx, [DESC+D_P80_LEN]
         rep movsb
 %ifdef DEBUG
         pushad
@@ -93,7 +94,7 @@ ooent:  push rax
 hsbuf:  movzx ebx, word [rbp+C_HS]
         dec ebx
         js .none
-        shl ebx, HS_SHIFT
+        imul ebx, [HSSZ]
         add ebx, HSP
         cmp [rbx+HS_OWNER], rbp
         je .ok
@@ -116,8 +117,8 @@ hsnew:  push rax
         inc dword [HSNEXT]
         add eax, [CPUN]
         and eax, [HSMASK]
-        mov ebx, eax
-        shl ebx, HS_SHIFT
+        mov ebx, [HSSZ]
+        imul ebx, eax
         add ebx, HSP
         inc eax                 ; (what C_HS calls it)
         mov rdx, [rbx+HS_OWNER]

@@ -233,8 +233,8 @@ handshake:
         pop rdx
         pop rbx
         xchg eax, edi           ; EncryptedExtensions + Certificate
-        mov esi, EECERT
-        mov ecx, EECERT_LEN
+        mov esi, EECERT         ; (the image's, behind the descriptor, which says how long)
+        mov ecx, [DESC+D_EECERT_LEN]
         rep movsb
         xchg eax, edi           ; eax = P2
         call thash

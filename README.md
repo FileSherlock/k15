@@ -27,9 +27,10 @@ GitHub workflow that does this on every push and checks the certificate daily.
 
 ## What you get
 
-- **Small.** The system is 15,413 bytes (14,931 with a fixed address, 16,069 with
-  IPv6). The image is that plus your files, each stored as the response it is sent as,
-  with gzip and brotli versions where they are smaller.
+- **Small.** The system is 15,360 bytes (14,878 with a fixed address, 16,000 with
+  IPv6). The image is that, 341 bytes of descriptor, key and certificate (a generated
+  one; a real chain is some 2 KB more), and your files, each stored as the response it
+  is sent as, with gzip and brotli versions where they are smaller.
 - **Nothing to break into.** No kernel, shell, file system, user accounts, login or
   outgoing connections. The only parsers are for a TLS record and a request line. Only
   code is executable: no executable page holds a constant, the key, a certificate or
@@ -52,9 +53,15 @@ GitHub workflow that does this on every push and checks the certificate daily.
   large files at 1.2 GB/s, a quarter more than nginx. Without SACK, a large window
   recovers losses slowly over long distances. [bench/README.md](bench/README.md) has
   the details.
-- **Reproducible.** An image without its key is the same bytes for whoever builds it.
-  Every build writes what it is to `OUT/made`, and `tools/repro.sh` rebuilds the system
-  from the source, that file and the certificates to compare.
+- **A prebuilt system.** The system is the same bytes for every site, certificate, key
+  and address: four of them (`make systems`: DHCP or an address of its own, with IPv6
+  or without, beside the boot sector and the EFI application, with their SHA256SUMS).
+  An image is one of them, a descriptor of 80 bytes, the key, the certificate chain and
+  the site, one after the other (`tools/mkimage.py`, which k15-studio does likewise);
+  the disk around it is `tools/mkdisk.py`'s.
+- **Reproducible.** An image without its key is the same bytes for whoever builds it,
+  and so are the systems. Every build writes what it is to `OUT/made`, with its system's
+  hash, and `tools/repro.sh system OUT/made` rebuilds that system from the source alone.
 - **Clunky on purpose.** Content and certificate are part of the image: a change means
   a new image, written from the host's rescue system, with a minute or two of downtime.
   Nothing renews itself: run `./k15 publish --if-due` daily; it does nothing until the
@@ -73,6 +80,9 @@ internals, commands, server setup and pitfalls.
 
 ```bash
 make                 # -> build/os.bin and build/disk.img with the site in www/ (first build makes cert/)
+make systems         # -> systems/: the four systems, boot.bin, efi.bin, SHA256SUMS
+python3 tools/mkimage.py systems/x86-dhcp.bin build build/again.bin   # an image of a shipped system
+python3 tools/mkimage.py verify systems/x86-dhcp.bin build/os.bin     # that an image is that system
 ./measure.sh         # boot in QEMU, fetch with curl (certificate verified), run the hostile client
 make test            # crypto against pyca/cryptography and the model in tools/ec.py
 tools/outside.sh fetch   # fetch Wycheproof, Valgrind and tlsfuzzer into ext/

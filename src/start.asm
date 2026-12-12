@@ -6,19 +6,23 @@ start:                          ; Entered in 32-bit protected mode by whoever lo
         cli                     ; our header says (boot.asm, GRUB's or QEMU's multiboot), with
         cld                     ; ebx = what a multiboot loader tells its kernel: the memory
         lidt [GDT]              ; map is what we need of it. Nothing else is assumed: no
-        mov edi, BSSN           ; interrupt handlers (a table of them of length nothing: see
-        mov ecx, (TABV - BSSN) / 4 ; `GDT`), our own page tables, segments and stack, and
-        xor eax, eax            ; memory we zero ourselves: first all that is ours below the
-        rep stosd               ; table space, and the DELTA bytes between 1 MiB and the
-%ifndef WXOPEN                  ; image, which share a page with its first code and are
-        mov edi, 0x100000       ; whatever the loader left there. The top table and the
-        mov cx, DELTA           ; next one have one entry each for now (the rest is filled
-        rep stosb               ; in from long mode), and the first page directory maps
-%endif                          ; the first 16 MiB as they are
-        mov dword [PML4], PDPT0 + 3
-        mov dword [PDPT0], PDT + 3
-        mov dword [PDPT0+DEVG*8], PDDEV + 3
-        mov byte [PDPT0+DEVG*8+7], 0x80 ; (the card's registers: not to be executed)
+        mov ebp, [DESC+D_LOW]   ; interrupt handlers (a table of them of length nothing: see
+        mov edi, [DESC+D_BSSOFF] ; `GDT`), our own page tables, segments and stack, and
+        mov ecx, (FIXEND - BSSN) / 4 ; memory we zero ourselves: first all that is ours below
+        xor eax, eax            ; the table space, and the DELTA bytes between 1 MiB and the
+        rep stosd               ; image, which share a page with its first code and are
+%ifndef WXOPEN                  ; whatever the loader left there. The top table and the
+        mov edi, 0x100000       ; next one have one entry each for now (the rest is filled
+        mov cx, DELTA           ; in from long mode), and the first page directory maps
+        rep stosb               ; the first 18 MiB.
+%endif                          ; What is ours lies above the image, which can be long: from
+        lea eax, [ebp+PDPT0+3]  ; 2 MiB + D_LOW (ebp) in RAM. The page tables put it at 2 MiB
+        mov [ebp+PML4], eax     ; all the same, and it is at 2 MiB up for all of the code;
+        lea eax, [ebp+PDT+3]    ; but what is said of it to the processor here, and to the
+        mov [ebp+PDPT0], eax    ; card, is where it is in RAM.
+        lea eax, [ebp+PDDEV+3]
+        mov [ebp+PDPT0+DEVG*8], eax
+        mov byte [ebp+PDPT0+DEVG*8+7], 0x80 ; (the card's registers: not to be executed)
         ; Who may do what. Only our code is executed, and it is not written (CR0.WP, once
         ; all is set up); nor is the site. Everything else is data: written, and never
         ; executed. So nothing a packet can put into memory can be run, and nothing that
@@ -27,8 +31,9 @@ start:                          ; Entered in 32-bit protected mode by whoever lo
         ; pages with code, and behind them what is only read, which begins with a page
         ; (`codend`): no constant, no key, no certificate and no byte of the site lies in
         ; a page that can be executed.
-        mov dword [PDT], PT0 + 3
-        mov edi, PT0
+        lea eax, [ebp+PT0+3]
+        mov [ebp+PDT], eax
+        lea edi, [ebp+PT0]
         xor ecx, ecx
 .pg:    mov eax, ecx
         shl eax, 12
@@ -49,21 +54,23 @@ start:                          ; Entered in 32-bit protected mode by whoever lo
         inc ecx
         cmp ch, 2
         jb .pg
-        mov edi, PDT + 8        ; From 2 MiB up, pages of 2 MiB: more of the image if it is
-        mov eax, 0x200081       ; long (only read), then, from BSS on, data; none of it to be
-.low:   cmp eax, BSSN           ; executed
-        jb .ro
-        or al, 2
+        lea edi, [ebp+PDT+8]    ; From 2 MiB up, pages of 2 MiB: what is ours, up to FIXEND
+        lea eax, [ebp+BSSN+0x83] ; (data); then at IMGW, which follows, the image once more,
+        lea edx, [ebp+FIXEND+0x83] ; from address 0 to its end (2 MiB + D_LOW; only read):
+        lea ecx, [ebp+BSSN+0x81] ; where the site is read, all of it in one piece however far
+.low:   cmp eax, edx            ; beyond the first 2 MiB it goes
+        jne .ro
+        mov eax, 0x81
 .ro:    stosd
-        mov byte [edi+3], 0x80
+        mov byte [edi+3], 0x80  ; (none of it to be executed)
         scasd
         add eax, 0x200000
-        cmp eax, TABV
-        jb .low
+        cmp eax, ecx
+        jne .low
         mov eax, cr4
         or eax, 0x220           ; PAE (long mode's kind of paging); the SSE registers may be used
         mov cr4, eax
-        mov eax, PML4
+        lea eax, [ebp+PML4]
         mov cr3, eax
         mov ecx, 0xC0000080
         rdmsr
@@ -83,8 +90,9 @@ BITS 64
         mov ss, eax
         mov ebx, ebx            ; (the upper halves are not ours to rely on after the switch)
         mov edi, PDT + (TABV >> 21) * 8
-        ; The table space: every 2 MiB of RAM from 16 MiB up that the memory map calls
-        ; available, one after the other (rdi = the next page directory entry).
+        ; The table space: every 2 MiB of RAM above what is ours (FIXEND + D_LOW in RAM)
+        ; that the memory map calls available, one after the other (rdi = the next page
+        ; directory entry).
         xor ecx, ecx
         test byte [rbx], 0x40   ; (no memory map: no tables)
         jz .mapped
@@ -98,7 +106,7 @@ BITS 64
         mov rax, [rbx+4]
         mov r8, [rbx+12]
         add r8, rax
-        mov edx, TABV
+        lea edx, [rbp+FIXEND]
         cmp rax, rdx
         jae .piece
         mov rax, rdx
@@ -121,7 +129,7 @@ BITS 64
 .mapped:
         mov ebx, edi
         mov edi, PDPT0          ; the page directories, one for each GiB
-        mov eax, PDT + 3
+        lea eax, [rbp+PDT+3]
         mov ecx, (PDT_END - PDT) >> 12
 .gib:   stosq
         add eax, 0x1000
@@ -144,8 +152,11 @@ BITS 64
         shl eax, cl
         lea edx, [rax-1]
         mov [HSMASK], edx
-        mov edx, eax
-        shl edx, HS_SHIFT
+        mov cl, [DESC+D_HS_SHIFT] ; (a handshake buffer: 1 << D_HS_SHIFT bytes, as the chain
+        xor edx, edx            ; needs: tools/mkimage.py)
+        bts edx, ecx
+        mov [HSSZ], edx
+        imul edx, eax
         add edx, HSP
         mov [OOBASE], edx
         lea ecx, [rax*4-1]      ; 4 n SYNs that may be answered again: 128 bytes each, and
@@ -197,4 +208,9 @@ BITS 64
 .pc:
 %endif
         mov [rdi+24], eax
+        mov eax, [DESC+D_SITE_OFF] ; The site: read in IMGW, as far into it as it lies from
+        add eax, IMGW + DESC    ; address 0 (SITEV), and its table of responses (ATV)
+        mov [SITEV], eax
+        add eax, [DESC+D_AT_OFF]
+        mov [ATV], eax
         fninit

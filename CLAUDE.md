@@ -5,6 +5,9 @@ An x86-64 operating system in assembly (`src/os.asm`, which includes the other f
 same image. `./k15 pack FOLDER`
 makes the image, `./k15 run` boots it in QEMU, `./k15 publish FOLDER HOST` puts a site
 on a machine in one step (`./k15 deploy HOST`: an image packed here).
+An image is a prebuilt system (`make systems`: four of them, the same bytes for every
+site) with the descriptor, the key, the certificate chain and the site behind it
+(`tools/mkimage.py`, which k15-studio ports; `../k15-arm` does the same on AArch64).
 Public at https://github.com/FileSherlock/k15.
 
 This file is rules and the present state, and it is kept short: no history, no
@@ -44,12 +47,26 @@ when needed:
   the hour: delete it, then `hcloud server list`), in the project for trials only:
   every command with `HCLOUD_CONTEXT=k15-dev`.
 - Tests run on 1 and 2 processors.
+- **Nothing of a site, certificate, key or address is assembled into the system.** What
+  differs between images is read at run time from the descriptor behind the system
+  (`[DESC + D_...]`; os.asm's `D_...`, the same layout in `tools/mkimage.py`, k15-arm's
+  with `D_LOW`; `DVER` changes when it does). A number that would cost a division or a
+  test at run time is worked out by mkimage.py and is a field of its own; a bound the code
+  relies on is pinned in os.asm and checked by the tool (`CHMAX`, `OBMAX`, the
+  transcript, `LOWMAX`, the ETag place). `make systems` must stay reproducible.
 
 ## Where it stands
-- The system is 15,413 bytes. It asks for its address by DHCP; built with one (`IP=`,
-  `-i`) it has no DHCP client and is 14,931. With an IPv6 address as well (`IP6=`, `-6`:
-  it has to be told one) it is 16,069. (Between 47 and 65 of those bytes are padding
+- The system is 15,360 bytes. It asks for its address by DHCP; made with one (`IP=`,
+  `-i`) it has no DHCP client and is 14,878. With an IPv6 address as well (`IP6=`, `-6`:
+  it has to be told one) it is 16,000. An image adds the descriptor and the key (112),
+  the chain (229 generated) and the site. (Between 61 and 71 of those bytes are padding
   in front of the hot routines, which goes by what lies before them: `HOT`.)
+- Four systems (`make systems`: `x86-{dhcp,fixed}[-v6].bin`, `boot.bin`, `efi.bin`,
+  `SHA256SUMS`), the same bytes for every site, certificate, key and address; an image
+  is one of them and `tools/mkimage.py`'s part (descriptor, key, EECERT, site), and
+  `make` makes it that way. `tools/mkimage.py verify SYSTEM IMAGE`. Our memory is at
+  2 MiB whatever the image's length (`D_LOW`: it lies higher in RAM, the page tables put
+  it back), and the site is read through a window of its own (`IMGW`).
 - It boots from BIOS, UEFI (`src/efi.asm`: 2,048 bytes of the disk, none of the
   system; tested with OVMF in QEMU, on no host yet) or GRUB, uses all the RAM and up to 4 processors,
   modern virtio-net, and serves GET and HEAD by path with compressed forms, ETag and
@@ -59,9 +76,9 @@ when needed:
 - `./k15 publish`, `deploy` and `renew` write the raw disk from a host's rescue system
   (`--grub`: beside a Linux, for a server that is measured); `ci/publish.yml` publishes
   on a push; its daily look at the certificate has never been seen to start on GitHub.
-- Every build says what its image is without its key (`OUT/made`); the system part can
-  be made again from the source, that file and the certificates (`tools/repro.sh`).
-  With NASM 3.01.
+- Every build says what its image is without its key (`OUT/made`, with the system's
+  hash: the shipped one's); the system can be made again from the source and that file
+  alone (`tools/repro.sh system OUT/made`). With NASM 3.01.
 - Memory per held connection: 24 bytes on port 80, 128 bytes for TLS.
 - On a Hetzner cx23 (2 shared vCPUs): 10,000 to 11,100 new TLS connections a second,
   100,000 to 120,000 requests a second on kept connections, large files at 1.2 GB/s;
@@ -120,14 +137,15 @@ Don't change the source or a test script while a suite runs.
   unshare -Urn ./tap.sh python3 tools/v6test.py`, and the suite's `*6*` runs.
 - After touching `k15`: `tools/k15test.sh` and `unshare -Urn tools/hosttest.sh` (two and a half
   minutes: a machine that is made up; what a host does is not seen there).
-- After touching `tools/gen.py`, `tools/pack.py`, `tools/made.py` or the Makefile:
-  `tools/repro.sh` (seconds).
+- After touching `tools/gen.py`, `tools/pack.py`, `tools/made.py`, `tools/mkimage.py` or
+  the Makefile: `tools/repro.sh` (half a minute).
 - After anything else: `tools/suite.sh` (87 runs, twenty minutes). Also with `SMP=1`
   after touching what processors share or how the machine starts.
 - After touching boot or the polling loops: `measure.sh` with `DEBUG=1` and `LIFE=`
   images too (`DEBUG=1` fails at port 80's page: its page is the counters).
-- After touching `start`, the page tables, `tramp`, `codend`, `src/boot.asm`,
-  `src/efi.asm`, `tools/mkdisk.py` or how the Makefile finds `DELTA`:
+- After touching `start`, the page tables, `tramp`, `codend`, the descriptor's memory
+  fields (`D_LOW`, `D_BSSOFF`, `D_ROLAST`), `src/boot.asm`, `src/efi.asm`,
+  `tools/mkdisk.py` or how the Makefile finds `DELTA`:
   `tools/wxtest.sh` (half a minute: what must not run, with controls), the same with
   `EFI=1` (a minute: started by OVMF), and once through QEMU's own loader (`-kernel`).
   After `src/efi.asm` or `tools/mkdisk.py` also an image of over 32 MiB both ways,
@@ -138,7 +156,7 @@ Don't change the source or a test script while a suite runs.
 - After touching what lets segments go (`C_CW`, the window, what counts as lost):
   `tools/bneck.sh` over a few paths next to the last commit's image.
 - make says if a hot routine has a jump on a 32-byte boundary: then
-  `tools/jcc.py build/os.lst mask ROUTINE` and the new mask after `HOT`.
+  `tools/jcc.py build/sys/system.lst mask ROUTINE` and the new mask after `HOT`.
 - Then a real machine, for anything that could behave differently there, and `bench/`
   from a load generator for anything that could change what it does under load: on a
   server made for it.

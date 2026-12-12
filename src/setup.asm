@@ -123,6 +123,7 @@
         mov edi, MAC
         movsd
         movsw
+        mov r9d, [DESC+D_LOW]   ; (what the card is told is where things are in RAM: D_LOW higher)
         xor ebx, ebx            ; queue
 .q:     mov [rbp+22], bx        ; select it
         movzx ecx, word [rbp+24] ; its size N (a power of two)
@@ -137,23 +138,26 @@
         shl edi, 16
         add edi, VQ
         mov [rsi], edi          ; descriptors: 16 N bytes
-        mov [rbp+32], edi
+        lea eax, [rdi+r9]
+        mov [rbp+32], eax
         lea eax, [rcx-1]
         mov [rsi+12], eax
         mov eax, ecx
         shl eax, 4
         add eax, edi
         mov [rsi+4], eax        ; available ring: flags, idx, N entries
-        mov [rbp+40], eax
+        lea edx, [rax+r9]
+        mov [rbp+40], edx
         mov byte [rax], 1       ; (its flags: no interrupts. We look for ourselves, and
                                 ; nobody would take them)
         lea eax, [rax+rcx*2+6+4095]
         and eax, -4096
         mov [rsi+8], eax        ; used ring: flags, idx, N x (id, length)
-        mov [rbp+48], eax
+        lea edx, [rax+r9]
+        mov [rbp+48], edx
         push rcx
         imul eax, ebx, TXB - RXB
-        add eax, RXB
+        lea eax, [rax+r9+RXB]
         mov edx, ebx
         xor dl, 1
         shl edx, 1              ; receive buffers are for the device to write (flag 2)
@@ -259,32 +263,35 @@
         call clock              ; (no address yet: it is time to ask for one, `dhask`)
         mov [rdi+DHT-TXLOCK-48], eax
 %endif
+        mov ebp, [DESC+D_LOW]   ; (what is ours lies D_LOW higher in RAM than the page tables
+        lea eax, [rbp+APMEM-0x8000] ; show it: what they and `tramp` are told)
+        mov [rdi+APCR3-TXLOCK-48], eax
         mov ebx, 1
 .cpu:   mov r8d, ebx
         shl r8d, 15
         add r8d, APMEM - 0x8000
-        lea eax, [r8+0x1003]
+        lea eax, [r8+rbp+0x1003]
         mov [r8], rax           ; top table: one entry, to
         mov esi, PDPT0
         lea edi, [r8+0x1000]
         mov ch, 2
         rep movsq               ; a copy of our second one, whose first GiB is from
-        lea eax, [r8+0x2003]
+        lea eax, [r8+rbp+0x2003]
         mov [r8+0x1000], rax
         mov esi, PDT
         mov ch, 2
         rep movsq               ; a copy of our first page directory, whose first 2 MiB
-        lea eax, [r8+0x3003]    ; are in pages of 4 KiB,
+        lea eax, [r8+rbp+0x3003] ; are in pages of 4 KiB,
         mov [r8+0x2000], rax
         mov eax, ebx
         shl eax, 21
-        add eax, APBSS - 0x200000 + 0x83
+        lea eax, [rax+rbp+APBSS-0x200000+0x83]
         bts rax, 63
         mov [r8+0x2000+(BSSN>>21)*8], rax ; and whose 2 MiB at BSS are its own
         mov esi, PT0
         mov ch, 2
         rep movsq
-        lea eax, [r8+0x4003]
+        lea eax, [r8+rbp+0x4003]
         bts rax, 63
         mov [r8+0x3000], rax    ; (page 0: its own)
         mov esi, BSS
@@ -325,18 +332,21 @@
         mov byte [rax], 0xC3
         call rax
 %elif WXTEST = 3
-        mov byte [SITE + SITE_LEN - 1], 0 ; the site written
+        mov eax, [DESC+D_ROLAST] ; the site written: its last byte (the image's), where it is read
+        mov byte [rax+IMGW+DESC], 0
 %elif WXTEST = 4                ; the site executed: the first byte of it that says "return"
-        mov edi, SITE           ; (tools/wxtest.sh sees to it that there is one). A site
-        mov ecx, SITE_LEN       ; that could be run would come back from there, and the
-        mov al, 0xC3            ; machine would go on.
+        mov edi, [DESC+D_SITE_OFF] ; (tools/wxtest.sh sees to it that there is one), where it
+        add edi, DESC           ; lies behind the code. A site that could be run would come
+        mov ecx, [DESC+D_SITE_LEN] ; back from there, and the machine would go on.
+        mov al, 0xC3
         repne scasb
         jne poll
         dec edi
         call rdi
-%elif WXTEST = 9                ; the same for the last such byte: of a long site, which lies
-        mov edi, SITE + SITE_LEN - 1 ; in large pages there
-        mov ecx, SITE_LEN
+%elif WXTEST = 9                ; the same for the last such byte: of a long site, where it
+        mov edi, [DESC+D_ROLAST] ; is read (IMGW), in large pages
+        add edi, IMGW + DESC
+        mov ecx, [DESC+D_SITE_LEN]
         mov al, 0xC3
         std
         repne scasb

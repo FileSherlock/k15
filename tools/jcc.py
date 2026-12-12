@@ -6,9 +6,11 @@ or return whose bytes cross a 32-byte boundary, or whose last byte is the last o
 block, is not kept in the decoded-instruction cache since the microcode update for the
 "jump conditional code" erratum; nor is a compare or test fused with such a jump. A loop
 with one of those is decoded again on every turn: several percent of a handshake when it
-is in the field arithmetic. This lists them per routine from a NASM listing (nasm -l), so
-that the routines that matter can be kept free of them (`HOT` in src/os.asm puts each
-where it has none).
+is in the field arithmetic. This lists them per routine from a NASM listing of a system
+(make: build/sys/system.lst), so that the routines that matter can be kept free of them
+(`HOT` in src/os.asm puts each where it has none). Nothing of a site, a certificate or an
+address is in a system, so where its routines lie, and the padding in front of them, is
+the same for every image made of it: `make` asks this once for each system it assembles.
 
   jcc.py LISTING                    every routine that has such jumps
   jcc.py LISTING ROUTINE...         those of these routines, and exit 1 if there are any

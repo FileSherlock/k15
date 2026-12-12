@@ -7,8 +7,9 @@
 ; CPU:  64-bit, with rdrand (secrets), AES and PCLMULQDQ (the hash that places connections;
 ;       AES-GCM), SSE4.1, and BMI2 and ADX (mulx, adcx, adox: the curves).
 ; NIC:  virtio-net (modern PCI interface), polled. Our address is what a DHCP server gives
-;       us (`dhcp`), or the one the image is built with (make IP=a.b.c.d: OURIP). And, if
-;       the image is built with one, an IPv6 address beside it (make IP6=...: `tcp6`).
+;       us (`dhcp`), or, in a system made for one (OURIP), the one its image's descriptor
+;       has (make IP=a.b.c.d). And in a system made for it (OURIP6), an IPv6 address beside
+;       it, the descriptor's too (make IP6=...: `tcp6`).
 ; TCP:  ports 443 (TLS) and 80 (one response for everybody: the page, or where to go); see `tcp`.
 ; TLS:  1.3, TLS_AES_128_GCM_SHA256, X25519 (asked for
 ;       with a HelloRetryRequest if need be), ecdsa_secp256r1_sha256.
@@ -23,23 +24,47 @@
 ; buffers live at fixed addresses in zeroed RAM at 2 MiB: one set for each processor (see
 ; MAXCPU below).
 ;
-; Memory, as the page tables built at boot show it (2 MiB pages): the first 16 MiB as they
-; are, and behind them, in one piece, all the other RAM the loader's memory map names,
-; wherever it is (also above 4 GiB): the "table space", which the handshake buffers and
-; the two connection tables fill. So a slot's address takes 64 bits; everything else is
-; below 4 GiB, and 32-bit registers do for it.
+; Memory, as the page tables built at boot show it (2 MiB pages): the first 18 MiB, with our
+; buffers at 2 MiB, wherever the image ends (see `start`); then the image once more, read
+; only (WIN: where the site is read); and behind that, in one piece, all the other RAM the
+; loader's memory map names, wherever it is (also above 4 GiB): the "table space", which
+; the handshake buffers and the two connection tables fill. So a slot's address takes 64
+; bits; everything else is below 4 GiB, and 32-bit registers do for it.
 ;
-; The image ends with the site it serves (tools/pack.py: SITE, at the end of this file), so
-; it can be long. Up to 1 MiB of it lies between 1 MiB and 2 MiB, where nothing else is. If it
-; is longer, everything that is said to be at "2 MiB" and up here is as much further up as
-; it takes (LOW: whole pages of 2 MiB): the buffers, the tables, the table space.
+; The system and the image. What is assembled here is the system (make system:
+; $(B)/sys/system.bin): the same bytes for every site, certificate, key and address, one
+; for each variant (an address of its own: OURIP, or DHCP; IPv6: OURIP6, or none).
+; tools/mkimage.py makes an image of it: behind the system's last byte (`codend`, which is
+; DESC) it puts the descriptor, the key, the certificate chain and the site, all of it read
+; only, in pages that are never executed. The code reads them from there at run time
+; (`[DESC + D_...]`: an address where the code is assembled, as every label's is). The site
+; can be long: what lies beyond 2 MiB of it moves our buffers up in memory by as many whole
+; pages of 2 MiB (D_LOW), and the page tables put them back at 2 MiB.
 
 ; The files: this one has what all of it shares (where things are, the macros), the few
 ; pieces between its parts, and what is only read (at its end). The rest is included from
 ; here, a subsystem a file, in the order it lies in the image: one unit for the assembler.
 
 %use smartalign                 ; (`align` fills with as few instructions as it takes)
-%include "conf.inc"             ; CHAIN_LEN
+; VFLAGS (SYSID, at the end): which variant this is, and what else it was made with (said
+; before the options below get their defaults). Bit 0: an IPv4 address of its own (OURIP;
+; else DHCP), 1: an IPv6 address (OURIP6), 5: TSO, 6: options of a test, 7: DEBUG.
+%assign VFLAGS 0
+%ifdef OURIP
+%assign VFLAGS VFLAGS | 1
+%endif
+%ifdef OURIP6
+%assign VFLAGS VFLAGS | 2
+%endif
+%ifndef NOTSO
+%assign VFLAGS VFLAGS | 32
+%endif
+%if %isdef(CAP) || %isdef(IDLE) || %isdef(TSHARE) || %isdef(LIFE) || %isdef(DHMAX) || %isdef(WIN) || %isdef(WXTEST) || %isdef(ISNTOP) || %isdef(KEYLIFE) || %isdef(STLIFE) || %isdef(BIGSH) || %isdef(RACE) || %isdef(WXPAD)
+%assign VFLAGS VFLAGS | 64
+%endif
+%ifdef DEBUG
+%assign VFLAGS VFLAGS | 128
+%endif
 
 %ifdef HOST
 default abs
@@ -48,23 +73,22 @@ BSS     equ 0x200000
 default rel
 ; DELTA: the image is loaded so many bytes above 1 MiB, and its header says so to whoever
 ; loads it. Memory is barred from execution a page (4 KiB) at a time, and the image is
-; code, then what is only read (constants, the key, the certificates, the site), with
-; nothing in between: so the code has to end where a page ends, and it is the image's
-; place in memory that sees to that, not bytes of padding in the image. The build finds
-; the number (a multiple of 64, so that what is aligned in here is aligned in memory):
-; it assembles once to see where the code ends (SIZING: the last four bytes of that
-; output say), and then for good. See `codend`, which refuses any other number.
+; code, then what is only read (the system's constants, then the descriptor, the key, the
+; certificates, the site), with nothing in between: so the code has to end where a page
+; ends, and it is the system's place in memory that sees to that, not bytes of padding in
+; it. The build finds the number once for each system (a multiple of 64, so that what is
+; aligned in here is aligned in memory): it assembles once to see where the code ends
+; (SIZING: the last four bytes of that output say), and then for good. See `codend`, which
+; refuses any other number. Nothing of a site changes it.
 %ifndef DELTA
 %ifndef SIZING
 %error "DELTA is not set: the Makefile finds it (or: -DSIZING, to see where the code ends)"
 %endif
 %define DELTA 0
 %endif
-%include "site.inc"         ; SITE_LEN, and where things are in the site
-%assign LOW ((0x110000 + SITE_LEN + 0x1FFFFF) >> 21 << 21) - 0x200000 ; (the code ends below 1 MiB + 64 KiB)
-BSSN    equ 0x200000 + LOW  ; (BSS as a number)
-BSS     equ mb - DELTA + 0x100000 + LOW ; 2 MiB (said relative to the image, so that the assembler reaches
-%endif                      ; what is there relative to the instruction pointer: a byte less)
+BSSN    equ 0x200000        ; (BSS as a number)
+BSS     equ mb - DELTA + 0x100000 ; 2 MiB, whatever lies below it in memory (said relative to the
+%endif                      ; image, so that the assembler reaches it relative to the instruction pointer)
 FR      equ 0               ; the Ethernet frame being handled. At address 0 (old real-mode
                             ; IVT, unused), so `xor reg, reg` loads it and its fields are a
 P_ADV   equ FR + 0          ; byte away: (where our card's address was) how far its ack moved,
@@ -82,7 +106,11 @@ E_DUP   equ 4               ;   repeats; E_SENT: something has gone out that car
 E_SENT  equ 8               ;   ack; E_NEW: this packet's request has its response
 E_NEW   equ 16
 %ifndef HOST
-VQ      equ 0x400000 + LOW  ; the two rings, 64 KiB apart (enough for queues of 1024)
+; From BSS to FIXEND (below) all is ours, at these addresses as the page tables show them;
+; in RAM it all lies D_LOW bytes higher (the descriptor's: what the image takes beyond
+; 2 MiB), and so does what the card and the page tables are told of it (PHYS: `start`,
+; `setup`, `txgo`).
+VQ      equ 0x400000        ; the two rings, 64 KiB apart (enough for queues of 1024)
 PML4    equ VQ + 0x20000    ; page tables (built at boot): the top one,
 PDPT0   equ PML4 + 0x1000   ;   the one for the first 512 GiB,
 PDDEV   equ PML4 + 0x2000   ;   the page directory for the card's structures,
@@ -111,9 +139,10 @@ DHX     equ 0x9F18          ;   of 1/2048 s), how often it has asked without an 
 DHA     equ 0x9F28          ;   byte; 0: nothing is being asked), the number of the question
                             ;   it is asking (4 of 8 bytes), and the address it is asking
                             ;   for (0: any): see `dhcp`
+APCR3   equ 0x9F08          ; where the others' page tables are in RAM, less 0x8000 (`tramp`)
 %ifndef HOST
-APMEM   equ 0x900000 + LOW  ; for each other processor 32 KiB: four page tables, its page 0,
-APBSS   equ 0xA00000 + LOW  ; and 2 MiB: its BSS
+APMEM   equ 0x900000        ; for each other processor 32 KiB: four page tables, its page 0,
+APBSS   equ 0xA00000        ; and 2 MiB: its BSS
 %endif
 TR      equ BSS + 0x20000   ; handshake transcript
 VB      equ BSS + 0x30000   ; what a client record should look like (for its tag)
@@ -205,38 +234,73 @@ TSO     equ NV + 188        ; not 0: the card cuts a frame of ours into segments
 BIGN    equ NV + 192        ; so many such frames this processor has made (`txbig`),
 TSCM    equ NV + 200        ; 2^64 / cycles per tick of 1/2048 s (calibrated at boot)
 RLAST   equ NV + 208        ; what the processor's random number generator said last (`rand`)
+SITEV   equ NV + 216        ; where the site is read (in IMGW: boot, from the descriptor),
+ATV     equ NV + 220        ;   its table of responses (pack.py: SITE + AT_OFF),
+HSSZ    equ NV + 224        ;   and how long a handshake buffer is (1 << D_HS_SHIFT)
 BIGQ    equ BSS + 0x0F100   ;   and for each of its buffers a count of frames queued (TXCNT)
                             ;   that is past the one it last held (qwords)
 HKS     equ BSS + 0x0F400   ; the eleven round keys of `prf`, made at boot
 HKO     equ HKS + 176       ;   and its output
 KA      equ BSS + 0x0F300   ; application keys as `keys` makes them (2 x 44 bytes + 20 of junk)
 %ifndef HOST
-RXB     equ 0x500000 + LOW  ; receive buffers, 2 KiB each (12-byte virtio header + frame)
-TXB     equ 0x700000 + LOW  ; transmit buffers, the same
-BIGB    equ 0x1000000 + LOW ; and for each processor BIGS buffers of 64 KiB, for frames that
+RXB     equ 0x500000        ; receive buffers, 2 KiB each (12-byte virtio header + frame)
+TXB     equ 0x700000        ; transmit buffers, the same
+BIGB    equ 0x1000000       ; and for each processor BIGS buffers of 64 KiB, for frames that
 %endif                      ; the card cuts into segments (`txbig`, `sendrun`)
 %ifndef BIGSH
 %define BIGSH 3             ; (make BIGSH=n, for tests: 2^n of them)
 %endif
 BIGS    equ 1 << BIGSH
 BIGPAY  equ 0xFF00          ; such a frame holds so many bytes of segments at most
-; NOTOURS at, label: to `label` unless the address at `at` is ours: the one the image was
-; built with (make IP=a.b.c.d: OURIP, as it is on the wire), or else the one we were given
-; (MYIP; while we have none, nothing is for us). (ebx = 0; clobbers eax.)
+; The descriptor (tools/mkimage.py writes it, with the same layout: DVER changes when this
+; does): the first thing behind the system (DESC, which is `codend`), read only. Every
+; number of the image's own that the code needs is in it; one that would cost a division
+; or a test at run time is worked out by mkimage.py and is a field of its own.
+DVER    equ 1
+D_ROLAST equ 0              ; dword: the image's last byte, from DESC
+D_BSSOFF equ 4              ; dword: where our 2 MiB at BSS are in RAM: 2 MiB + D_LOW (`start`)
+D_OURIP equ 8               ; dword: our IPv4 address, as on the wire (OURIP; else 0)
+D_EECERT_LEN equ 12         ; dword: EncryptedExtensions + Certificate, as they are sent
+D_IP6   equ 16              ; 16B:   our IPv6 address, as on the wire (OURIP6; else 0)
+D_SITE_OFF equ 32           ; dword: where the site is (tools/pack.py's site.bin), from DESC
+D_SITE_LEN equ 36           ; dword: its length (pack.py's site.inc, as all up to A_400)
+D_PT_MASK equ 40            ; dword: the path table's places - 1
+D_AT_OFF equ 44             ; dword: the table of responses, from the site's start
+D_P80_OFF equ 48            ; dword: what port 80 says, from the site's start,
+D_P80_LEN equ 52            ; dword: and its length (1 up to OBMAX - 1)
+D_OBMAX_DIV_P80 equ 56      ; dword: OBMAX / P80_LEN (`tcp.recs`: as many as there is room for)
+D_P80_ROOM equ 60           ; dword: 4096 - P80_LEN, or 0 where it is longer (`tcp.plain`)
+D_A_404 equ 64              ; word:  the response that says there is no such path,
+D_A_405 equ 66              ; word:  the one for a method we do not answer,
+D_A_400 equ 68              ; word:  the one for a request without a Host line
+D_IP6S  equ 70              ; word:  what D_IP6 and 26 << 8 add to TCP's sum (k15-arm's: unread here)
+D_HS_SHIFT equ 72           ; byte:  a handshake buffer is 1 << D_HS_SHIFT bytes (12 to 16:
+                            ;        the chain and 512 bytes more behind HS_FL); 3 zeros
+D_LOW   equ 76              ; dword: what the image takes beyond 2 MiB, in whole 2 MiB (0 up
+                            ;        to LOWMAX): our memory at BSS and up lies so much higher
+D_KEY   equ 80              ; 32B:   our key d, times R mod n (`ecinit`: the curve register D)
+D_EECERT equ 112            ; EECERT_LEN bytes, then the site (D_SITE_OFF), SITE_LEN bytes
+%ifndef HOST
+IP6     equ DESC + D_IP6
+KEY     equ DESC + D_KEY
+EECERT  equ DESC + D_EECERT
+%endif
+ETAG_AT equ 33              ; where a 304 has its ETag, quotes and all (tools/pack.py: in SYSID)
+ETAG_LEN equ 18
+; NOTOURS at, label: to `label` unless the address at `at` is ours: the one the image has
+; (OURIP: the descriptor's, as it is on the wire), or else the one we were given (MYIP;
+; while we have none, nothing is for us). (ebx = 0; clobbers eax.)
 %macro NOTOURS 2
 %ifdef OURIP
-        cmp dword [%1], OURIP
+        mov eax, [DESC+D_OURIP]
 %else
         mov eax, [rbx+MYIP]
         test eax, eax
         jz %2
-        cmp [%1], eax
 %endif
+        cmp [%1], eax
         jne %2
 %endmacro
-%ifdef IP6A
-%define OURIP6              ; (make IP6=...: the image has an IPv6 address, IP6A | IP6B as on the wire)
-%endif
 %ifdef ISNTOP
 %ifndef ISNBITS
 %define ISNBITS 12
@@ -260,25 +324,19 @@ T_TRY   equ 46              ;   ack and header length: since when, for which ack
 T_RTO   equ 0               ;   manieth time; and in place of our card's address's first
                             ;   byte: how long it waits the first time (C_RTO)
 %ifndef HOST
-TABV    equ (BIGB + (MAXCPU * BIGS << 16) + 0x1FFFFF) & ~0x1FFFFF ; The table space: from 18 MiB up (see the top of this file). Boot
+FIXEND  equ (BIGB + (MAXCPU * BIGS << 16) + 0x1FFFFF) & ~0x1FFFFF ; (18 MiB: the end of what is ours at fixed places)
+IMGW    equ FIXEND          ; The image once more, from address 0 to its end in RAM (2 MiB +
+                            ; D_LOW), in pages of 2 MiB that are neither written nor executed:
+                            ; the site is read here (SITEV), however long it is, as all of it
+                            ; does not lie in the first 2 MiB (see `start`)
+LOWMAX  equ 768 << 20       ; (so far beyond 2 MiB an image may end: tools/mkimage.py)
+TABV    equ IMGW + 0x200000 + LOWMAX ; The table space: behind that (see the top of this file). Boot
                             ; divides it: n handshake buffers, n places of 2 KiB for early
                             ; segments (n a power of two: about 1/32 and 1/64 of it), 4 n
                             ; SYNs of late (`tnote`), a ring of n frames and a queue of 4 n
                             ; waiting connections for each processor (`drain`, `tarm`), then
                             ; the two connection tables: the one for TLS, the one for port 80.
-HSP     equ TABV            ; Handshake buffers (see `hsnew`): each holds
-%endif
-%assign HS_SHIFT 12
-%rep 4
-%if CHAIN_LEN + 512 > (1 << HS_SHIFT) - 16
-%assign HS_SHIFT HS_SHIFT + 1
-%endif
-%endrep
-%if CHAIN_LEN + 512 > (1 << HS_SHIFT) - 16
-%error "the certificate chain is too long for a handshake buffer"
-%endif
-%if CHAIN_LEN + 5120 > 0x10000  ; (the transcript: the chain, and up to 4,883 bytes of the rest)
-%error "the certificate chain is too long for the transcript's 64 KiB"
+HSP     equ TABV            ; Handshake buffers (see `hsnew`): each (HSSZ: 1 << D_HS_SHIFT) holds
 %endif
 HS_OWNER equ 0              ;   the connection it belongs to (its slot: a qword),
 HS_FLEN equ 8               ;   the length of our flight (0: not sent yet),
@@ -294,6 +352,12 @@ BUCKET  equ 16              ; slots in a bucket (see `find`)
 %endif                      ; 64 s: 68 minutes) may be replaced when a new one finds no room
 HINT    equ 0x3FC0          ; see the cookie in `tcp`
 OBMAX   equ 0x40000         ; room for one answer at OB
+; What tools/mkimage.py takes as known, and checks an image against: no chain of more than
+; 64 KiB - 5,120 bytes (the transcript, TR's 64 KiB: the chain, and up to 4,883 bytes of the
+; rest; and a handshake buffer of 64 KiB at most holds it, 512 bytes more and HS_FL's 16),
+; what port 80 says shorter than OBMAX, an image that ends below 2 MiB + LOWMAX, and pack.py's
+; ETag where ETAG_AT says. If one of these changes, so must the tool (and DVER): `codend`
+; refuses to assemble with others.
 
 S_Z     equ -128            ; slot offsets from ebp = SLOTS + 128
 S_EH    equ -96
@@ -562,7 +626,7 @@ tramp:  cli
         cmp eax, MAXCPU
         jae .no
         shl eax, 15
-        add eax, APMEM - 0x8000
+        add eax, [APCR3]        ; (where its page tables are in RAM: as far up as the image's end)
         mov cr3, eax
         mov eax, cr4
         or eax, 0x220
@@ -589,8 +653,8 @@ BITS 64
 %endif
 
 ; ----------------------------------------------------------------------------
-
-codend:                          ; (what follows is only read: see the page tables in `start`)
+; What follows is only read (see the page tables in `start`): the system's constants, and
+; at `codend` the system's end and the image's own part.
 %ifndef HOST
 ; CODEPG: the first page that has no code to be run: the one `xend` is in, the end of
 ; `tramp`'s instructions, which begins inside them: at most 63 bytes before `xend`, with
@@ -610,7 +674,7 @@ CODEPG  equ ((0x100000 + DELTA + (xend - mb)) >> 12) + 1
 CODEPG  equ (0x100000 + DELTA + (xend - mb)) >> 12
 %endif
 %ifdef WXTEST
-WXRET:  ret                     ; (make WXTEST=10)
+WXRET:  ret                     ; (make WXTEST=10: what lies right behind the code)
 %endif
 %endif
 TWO32:  dd 0x4F800000            ; 2^32 as a float
@@ -627,7 +691,7 @@ TLS13:  db "tls13 "
 %ifndef HOST
 CVCTX:  db "TLS 1.3, server CertificateVerify", 0
 L_HRR:  db "HelloRetryRequest"
-%include "regs.inc"
+%include "curve.inc"            ; what `ecinit` reads (tools/gen.py --public: REGC, NLOW, EB, D2; public)
 ; The segments. Their table's first ten bytes, all zero, are also what every processor is
 ; given as its table of interrupt handlers (`start`, `apstart`): read as such a table's
 ; length and place they say "of length nothing". There are no handlers: whatever faults
@@ -640,7 +704,6 @@ GDT:    dq 0                    ; (both marked as accessed: a processor that loa
         dq 0x0000930000000000   ; 16: data             table is in the image: not written)
 GDTR:   dw 23
         dd GDT
-%include "gen.inc"
 H_AE:   db "*accept-encoding:"   ; header names as `seek` sees them, the line end in front
 H_INM:  db "*if-none-match:"
 T_BR:   db "br"
@@ -653,24 +716,35 @@ DHHDR:  db 8, 0, 0x45, 0, 328 >> 8, 328 & 255, 0, 0, 0, 0 ; a DHCP message's fra
         db 1, 1, 6, 0           ; a request, from an Ethernet card (six bytes of address)
 DHHLEN  equ $ - DHHDR
 %endif
-%ifdef OURIP6
-IP6:    dq IP6A, IP6B           ; our IPv6 address (make IP6=...)
-%endif
 SYNOPT: db 2, 4, 1460 >> 8, 1460 & 255 ; maximum segment size: what fits an Ethernet frame
         db 1, 3, 3, 0           ; (padding,) window scale: ours is not shifted
 MSSTAB: dw 216, 536, 1220, 1440 ; the sizes we cut our segments to (the client's, rounded down)
 SHTAIL: db 0x13, 0x01, 0x00, 0x00, 0x2e, 0x00, 0x2b, 0x00, 0x02, 0x03, 0x04
         db 0x00, 0x33, 0x00, 0x24, 0x00, 0x1d, 0x00, 0x20
 %else
-%include "regs.inc"
+%include "regs.inc"             ; (the tests' build: REGC, NLOW and EDC, with the key in it)
+EB      equ EDC
+KEY     equ EDC + 64
+D2      equ EDC + 96
 %endif
 %include "ec.inc"         ; curve programs
 %ifndef HOST
-        times -(DELTA + ($ - mb) > 0x10000) db 0 ; (the code must end below 1 MiB + 64 KiB: see LOW)
-; The site: what tools/pack.py made of the folder that is served. A table of the paths,
-; a table of the responses, and the responses themselves, as they are sent.
-SITE:   incbin "site.bin"
-%ifdef SIZING                   ; (the build's first look: so far from its start the image's
+; SYSID: the system's last 16 bytes, for tools/mkimage.py (nothing here reads them): which
+; system this is, so that it makes an image only of what it knows, and with what this
+; variant needs (an IPv4 address, or none: DHCP; an IPv6 address, or none). VFLAGS (at the
+; top of this file): bit 0 OURIP, 1 OURIP6, 5 TSO, 6 a test's options, 7 DEBUG.
+SYSID:  db "k15x", DVER, VFLAGS, ETAG_AT, ETAG_LEN
+        dd mb, LOWMAX           ; (where the system is loaded; how far beyond 2 MiB an image may end)
+; The system ends here, and the image's own part begins: the descriptor (D_..., above), the
+; key, EncryptedExtensions and Certificate as they are sent (EECERT), the site (SITEV).
+; tools/mkimage.py puts them there; the code reads them from here.
+codend:
+DESC    equ codend
+        ; (what tools/mkimage.py counts on: see OBMAX. And the descriptor, the key and the
+        ; chain, which the code reads where they lie, lie in the first 2 MiB)
+        times -(CHMAX != 4080 || VB - TR != 0x10000 || OBMAX != 0x40000 || LOWMAX != 768 << 20 || ETAG_AT != 33 || ETAG_LEN != 18) db 0
+        times -(0x100000 + DELTA + (codend - mb) + D_EECERT + 0x10000 > 0x200000) db 0
+%ifdef SIZING                   ; (the build's first look: so far from its start the system's
         dd xend - mb            ; instructions end, with `tramp`'s: see DELTA)
 %endif
 %endif

@@ -614,13 +614,9 @@ tcp:
         inc edx
         cmp dl, 2
         jb .hn
-%if P80_LEN <= 4096
-        cmp edi, OB + 4096 - P80_LEN
+        lea eax, [rdi-OB]       ; (room for one more answer in this turn's 4 KiB: P80_ROOM;
+        cmp eax, [DESC+D_P80_ROOM] ; 0 for a long one, which goes into an empty OB alone)
         ja .pbusy
-%else
-        cmp edi, OB
-        jne .pbusy
-%endif
         call respond
 .h0:    xor edx, edx
 .hn:    loop .hb
@@ -912,7 +908,7 @@ tcp:
         pop rbx
         xor esi, esi
         jmp .none
-.recs:  mov ecx, P80_LEN        ; port 80: so many responses, the first of them possibly
+.recs:  mov ecx, [DESC+D_P80_LEN] ; port 80: so many responses, the first of them possibly
         mov esi, eax            ; not from its start
         add eax, ecx
         dec eax
@@ -923,10 +919,11 @@ tcp:
         sub eax, esi
         xchg eax, esi           ; esi = how much of the first one the client has
         pop rcx
+        mov edx, [DESC+D_OBMAX_DIV_P80] ; (as many as there is room for: OBMAX / P80_LEN)
+        cmp ecx, edx
+        cmova ecx, edx
         jrcxz .none
-.again: cmp edi, OB + OBMAX - P80_LEN
-        ja .none                ; (as many as there is room for)
-        call respond
+.again: call respond
         loop .again
 .none:  add esi, OB
         mov ecx, edi

@@ -43,8 +43,8 @@ i=0
 run() {
   local n=$1 site=$2 open=$3 pad=
   make -s -B B=$B SITE=$B/$site WXTEST=$n WXOPEN=$open >/dev/null 2>&1 || { echo "BUILD FAILED (WXTEST=$n)"; exit 1; }
-  if [[ $n == 11 && $(cat $B/delta) == -DDELTA=0 ]]; then     # (an image at 1 MiB exactly has nothing in front of it: 64 bytes more of code move it)
-    make -s -B B=$B SITE=$B/$site WXTEST=$n WXOPEN=$open WXPAD=1 >/dev/null 2>&1 && [[ $(cat $B/delta) != -DDELTA=0 ]] || { echo "BUILD FAILED (WXTEST=$n, WXPAD)"; exit 1; }
+  if [[ $n == 11 && $(cat $B/sys/delta) == -DDELTA=0 ]]; then     # (a system at 1 MiB exactly has nothing in front of it: 64 bytes more of code move it)
+    make -s -B B=$B SITE=$B/$site WXTEST=$n WXOPEN=$open WXPAD=1 >/dev/null 2>&1 && [[ $(cat $B/sys/delta) != -DDELTA=0 ]] || { echo "BUILD FAILED (WXTEST=$n, WXPAD)"; exit 1; }
   fi
   i=$((i + 1))
   PORT=$((P0 + i))

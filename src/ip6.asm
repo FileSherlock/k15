@@ -5,7 +5,7 @@
 ; right behind its header (no other header in between: nobody sends TCP that way, and a
 ; fragment is one of those), all of it in this frame, and its checksum right, it is one
 ; of two things. A neighbour's question who has our address: `nd`. Or TCP for our address
-; (IP6: the one the image was built with), which is made to look like the IPv4 frame that
+; (IP6: the descriptor's), which is made to look like the IPv4 frame that
 ; all of `tcp` knows, and goes on there:
 ;   The 40 bytes of header go, and the segment moves down the 20 bytes by which that
 ;   header was longer. The frame keeps its type, which says what an answer has to look
@@ -92,7 +92,8 @@ nd:     cmp bp, 0xFF3A
         stosd
         mov ax, 0x3A00          ; (for the sum: 0, ICMPv6),
         stosw
-        mov esi, IP6            ; from our address
+        push 62                 ; from our address (the one asked for: `our6` has found it
+        pop rsi                 ; to be ours)
         movsq
         movsq
         push 22                 ; to the asker's:
@@ -104,7 +105,8 @@ nd:     cmp bp, 0xFF3A
         push 0x60               ; asked for, and to be believed over what was known,
         pop rax
         stosd
-        mov esi, IP6            ; for our address:
+        push 62                 ; for our address:
+        pop rsi
         movsq
         movsq
         mov ax, 0x0102          ; it is at this card's (option 2, 8 bytes)

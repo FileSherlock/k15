@@ -140,11 +140,13 @@ host shows.
 
 ### Checking what a machine runs
 The image holds its key, so it can't be shared; its `made` can (`./k15 publish` prints
-its hashes, so a workflow's log has them). With `made`, the source at the commit it
-names and the certificates the server shows, `tools/repro.sh system made chain.pem`
-rebuilds the system part to compare: anyone can check it, given the owner's word that
-`made` is the running image's. The site part: `KEYLESS=1 ./k15 pack`, same folder and
-settings, same gzip and brotli.
+its hashes, so a workflow's log has them). Its system is the same bytes as the one
+`make systems` ships for its variant (`made` says which, and its hash; SHA256SUMS has the
+same), and with `made` and the source at the commit it names, `tools/repro.sh system
+made` rebuilds it to compare: anyone can check it, given the owner's word that `made` is
+the running image's. The rest is the descriptor (`made` says every field), the key, the
+chain the server shows and the site: `KEYLESS=1 ./k15 pack`, same folder and settings,
+same gzip and brotli.
 
 ### A push publishes
 `ci/publish.yml` is a GitHub workflow for the repository that holds a site (its header
@@ -230,4 +232,5 @@ and ssh back in 25 s. HOST is its address, NAME what the host calls it.
   (`tools/mkchain.py cert-real`, `make B=build-real CERT=cert-real`: a flight of 1,909
   bytes; run the loss and reorder tests with it after touching `.resend` or
   `tcp_send`). A handshake buffer is 4 KiB, or the next power of two that holds the
-  chain.
+  chain (the descriptor's `D_HS_SHIFT`: tools/mkimage.py); a chain of up to 60,416 bytes
+  is taken (the transcript's 64 KiB).

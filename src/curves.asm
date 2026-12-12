@@ -880,12 +880,16 @@ ecinit: mov edi, BSWAPM         ; (and what GHASH needs: how pshufb reverses 16 
         ; (y + x, y - x, 2 d x y). One row is: the point 16^i B as such an entry in E0-E2,
         ; then 16 times: the sum so far to the table, and that point added to it.
         mov ebp, F25519
-        mov edi, R_X            ; X, Y, Z = B (Z = 1), then our key's D, then C = 2 d
-        mov cl, 8               ; (esi = EDC, after NLOW)
+        mov edi, R_X            ; X, Y, Z = B (Z = 1), then our key's D (the image's, behind
+        mov cl, 8               ; the descriptor), then C = 2 d (esi = EB, after NLOW)
         rep movsq
         inc byte [rdi]
+        mov esi, KEY
         mov edi, R_D
-        mov cl, 8
+        mov cl, 4
+        rep movsq
+        mov esi, D2
+        mov cl, 4
         rep movsq
         mov edi, TABE
         mov bl, 64

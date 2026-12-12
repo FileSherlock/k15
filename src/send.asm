@@ -36,9 +36,9 @@ geom:   pushad
         mov esi, eax
         shl esi, 17             ; (its low 15 bits, times 16)
         shr esi, 13
-        add esi, SITE + AT_OFF  ; where it is, its length, its head's length
+        add esi, [ATV]          ; where it is, its length, its head's length
         mov edx, [rsi]
-        add edx, SITE
+        add edx, [SITEV]
         mov [TXBLOB], edx
         add ax, ax              ; (only the head?)
         mov eax, [rsi+4]

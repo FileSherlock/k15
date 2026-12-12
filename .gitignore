@@ -1,6 +1,8 @@
 # everything in build*/ is generated; cert*/ hold private keys (cert/ is made on the first build)
 build*/
 cert*/
+# what `make systems` writes (no secret: the systems k15-studio ships)
+systems/
 *.key
 *.pem
 __pycache__/

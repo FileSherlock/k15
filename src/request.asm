@@ -55,7 +55,7 @@ record: pushad
         pop rbx
         pop rcx
         pop rsi
-        mov eax, A_400
+        movzx eax, word [DESC+D_A_400]
         jc .have
         add esi, 4
         sub ecx, 4
@@ -74,22 +74,23 @@ record: pushad
         jmp .pc
 .pe:    mov r9d, ecx            ; (what is left of the request, the path included)
         mov eax, edi            ; The site's table of paths (tools/pack.py): from the place
-.pr:    and eax, PT_MASK        ; the hash names on, until one is empty
-        mov ecx, [SITE+rax*8+4]
+        mov r10d, [SITEV]       ; the hash names on, until one is empty
+.pr:    and eax, [DESC+D_PT_MASK]
+        mov ecx, [r10+rax*8+4]
         jrcxz .nf
-        cmp [SITE+rax*8], edi
+        cmp [r10+rax*8], edi
         jne .nx
-        cmp [SITE+rcx+2], dx
+        cmp [r10+rcx+2], dx
         jne .nx
         pushad
-        lea edi, [SITE+rcx+4]
+        lea edi, [r10+rcx+4]
         mov ecx, edx
         repe cmpsb
         popad
         je .hit
 .nx:    inc eax
         jmp .pr
-.hit:   movzx eax, word [SITE+rcx] ; The response for that path. Of its forms, the one for
+.hit:   movzx eax, word [r10+rcx] ; The response for that path. Of its forms, the one for
         add esi, edx            ; this client: the header lines behind the path say which
         mov ecx, r9d
         sub ecx, edx
@@ -105,9 +106,9 @@ record: pushad
         jb .count
 .said:  dec edx
         jz .count
-        mov eax, A_405
+        movzx eax, word [DESC+D_A_405]
         jmp .have
-.nf:    mov eax, A_404
+.nf:    movzx eax, word [DESC+D_A_404]
 .have:  or eax, ebx
         call geom               ; Has the client all of the response before?
         mov ecx, [TXEND]
@@ -127,7 +128,8 @@ record: pushad
         mov byte [rbp+C_CW], 44
 .w44:   and eax, 0x7FFF
         shl eax, 4
-        test byte [SITE+AT_OFF+rax+12], 1
+        add eax, [ATV]
+        test byte [rax+12], 1
         jnz .last               ; One after which we close. And so we do when our key has
         cmp dword [rbp+C_SR], 1 << KEYLIFE ; sealed 2^24 records: it should not seal more
         jae .last               ; than 2^24.5 (RFC 8446, 5.5; the response in hand may
@@ -157,7 +159,8 @@ record: pushad
 pick:   pushad
         mov ebp, eax
         shl eax, 4
-        mov bl, [SITE+AT_OFF+rax+12]
+        mov r9d, [ATV]
+        mov bl, [r9+rax+12]
         mov r10d, esi
         mov r11d, ecx
         test bl, 6
@@ -190,8 +193,9 @@ pick:   pushad
         jc .done
         lea eax, [rbp+1]        ; (the "not modified" of the form picked: the ETag in it)
         shl eax, 4
-        mov edi, [SITE+AT_OFF+rax]
-        add edi, SITE + ETAG_AT
+        mov edi, [r9+rax]
+        add edi, [SITEV]
+        add edi, ETAG_AT
         mov dl, ETAG_LEN
         mov bh, 10
         call seek

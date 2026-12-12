@@ -223,7 +223,8 @@ txgo:   pushad
         shl eax, 4
         add eax, [Q1]
         sub ebx, 12             ; (in front of a frame, 12 bytes for the device: all zero, or
-        mov [rax], rbx          ; what `tcp_big` says there)
+        add ebx, [DESC+D_LOW]   ; what `tcp_big` says there; and where that is in RAM)
+        mov [rax], rbx
         add ecx, 12
         mov [rax+8], ecx
         inc word [rdx+2]

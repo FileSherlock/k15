@@ -41,13 +41,25 @@ docs/server.md. Everything it makes is readable by its owner only (umask 077).
 
 ## Building
 
-- `make` assembles `src/os.asm` into `build/os.bin` and `build/disk.img` with the site
-  of `www/`. The disk (`tools/mkdisk.py`) has the `src/boot.asm` boot sector and a
-  partition with the image and the `src/efi.asm` application, so BIOS and UEFI both
-  boot it. It assembles twice: first to find where the code ends (`build/os.sizing`),
-  then loaded `DELTA` bytes above 1 MiB so the code ends on a page boundary
-  (`build/delta`, passed as `-DDELTA=n`; docs/internals.md, "Memory"). `nasm` by hand
-  needs that define.
+- `make` builds `build/os.bin` and `build/disk.img` with the site of `www/`, in two
+  steps. The system: `src/os.asm` assembled into `build/sys/system.bin` (with the curves'
+  public part, `tools/gen.py --public build/sys`), the same bytes for every site,
+  certificate, key and address. It assembles twice: first to find where the code ends
+  (`build/sys/sizing`), then loaded `DELTA` bytes above 1 MiB so the code ends on a page
+  boundary (`build/sys/delta`, passed as `-DDELTA=n`; docs/internals.md, "Memory"). `nasm`
+  by hand needs that define. Then the image: `tools/mkimage.py build/sys/system.bin build
+  build/os.bin [-4 IP] [-6 IP6]`, the system and behind it the descriptor, the key, the
+  chain (gen.py's `gen.inc`, `regs.inc`) and the site (pack.py's `site.bin`, `site.inc`);
+  and the disk (`tools/mkdisk.py`), with the `src/boot.asm` boot sector and a partition
+  with the image and the `src/efi.asm` application, so BIOS and UEFI both boot it.
+- `make system` builds the system alone, `FIXIP=1` (an address of its own) and `V6=1`
+  (IPv6) its variant, which `IP=` and `IP6=` otherwise say. `make systems`: the four
+  that are shipped (none of the options below), in `systems/` as `x86-dhcp.bin`,
+  `x86-dhcp-v6.bin`, `x86-fixed.bin`, `x86-fixed-v6.bin`, with `boot.bin`, `efi.bin` and
+  `SHA256SUMS`. `tools/mkimage.py verify SYSTEM IMAGE` checks that an image is a system
+  byte for byte and that its descriptor is what the tool makes; it prints the descriptor.
+  The tool refuses a system of another descriptor version (SYSID), and addresses the
+  system does not take.
 - `make B=dir CERT=dir NAME=n IP=a.b.c.d IP6=addr SITE=folder P80=redirect
   HSTS=seconds CACHE=seconds HEADERS='Name: value' COMPRESS=0` builds another image:
   `B` output directory (scripts read it from the environment too), `CERT` certificate
@@ -55,27 +67,33 @@ docs/server.md. Everything it makes is readable by its owner only (umask 077).
   a fixed address, `IP6` an IPv6 address, `SITE` the folder, `P80` what port 80 does,
   `HSTS`/`CACHE`/`HEADERS` headers on every file, `COMPRESS=0` no compressed copies.
   The last five reach the packer through the environment so quotes survive; a `$` in
-  `HEADERS=` is still expanded by make. Only address, names, site and its settings are
-  dependencies: after changing anything else, `make -B`.
+  `HEADERS=` is still expanded by make. The system is made again when its variant or
+  options change (`build/sys/opts`); after changing anything else, `make -B`.
 
 ## Size
 
-`python3 tools/sizes.py build/os.lst` prints bytes per routine. The system is 14,931
-bytes with a fixed address, 15,413 with DHCP (+496 code) and 16,069 with IPv6 (+660):
+`python3 tools/sizes.py build/sys/system.lst` prints bytes per routine. The system is
+14,878 bytes with a fixed address, 15,360 with DHCP and 16,000 with IPv6 (15,518 with
+both); an image adds 112 bytes of descriptor and key, the chain (229 bytes for a
+generated certificate) and the site. What reading the image's part from the descriptor
+costs, against the build that assembled it in (`7e2a324`): 288 bytes an image with DHCP
+(192 of code and constants, the descriptor's 80, SYSID's 16), the same with a fixed
+address, 272 with IPv6 (176 of code and constants).
 
-| Part (of 14,931) | Bytes |
+| Part (of 14,878) | Bytes |
 |---|---|
-| boot, clock calibration, page tables, driver, other processors | 2,710 |
-| network, with the timers | 4,310 |
-| requests and the forms of a file | 740 |
+| boot, clock calibration, page tables, driver, other processors | 2,830 |
+| network, with the timers | 4,340 |
+| requests and the forms of a file | 760 |
 | TLS handshake and key schedule | 1,650 |
 | SHA-256 | 460 |
-| curves, with their programs and constants | 3,840 |
+| curves, with their programs and constants | 3,820 |
 | cipher | 1,000 |
-| certificate | 230 |
+| SYSID | 16 |
 
-This includes the `HOT` padding (docs/internals.md): 65 bytes with a fixed address, 51
-with DHCP, 47 with IPv6.
+This includes the `HOT` padding (docs/internals.md): 71 bytes with a fixed address, 61
+with DHCP (and with IPv6 the same). It goes by what lies in front of the hot routines
+(see `tools/jcc.py`), once for each system.
 
 What features cost: segments that stay inside the client's window, and a client that
 reads again served at once 54 (of them the segment size by a SYN's window 11, an ack
@@ -85,23 +103,29 @@ what loaders left in executable memory 7; our ChangeCipherSpec 10; the 400 witho
 subtract, squaring and one-limb multiply 352; the ladder's swap in 16-byte registers
 32; the ladder step as calls 263 (it loads an address only where it is not there); the
 four Montgomery rounds for P-256 written out, by shifts, 141; a table lookup in one
-pass 32; HMAC's pads eight bytes at a time 21; making only code executable 0.
+pass 32; HMAC's pads eight bytes at a time 21; making only code executable 0; one
+system for every site (the descriptor, our memory at 2 MiB whatever the image's length,
+the site read through a window of its own) 192 and 96 of descriptor and SYSID.
 
 ## Reproducible builds
 
-- Every build writes `OUT/made`: commit, assembler, defines, site.inc's numbers, the
-  chain's hash, how the site was packed, and hashes of the image without its key
-  (system, site, both). No secret. `./k15 pack` prints the hashes.
+- Every build writes `OUT/made`: commit, assembler, the system (variant, size, hash),
+  the defines, what the descriptor says, the chain's hash, how the site was packed, and
+  hashes of the image without its key (system, site, both). No secret. `./k15 pack`
+  prints the hashes.
 - `make KEYLESS=1` (or `KEYLESS=1 ./k15 pack ... -c DIR`, DIR holding only server.pem)
   makes the image without the key: it differs only in the key's 32 bytes.
-- `tools/repro.sh system MADE CHAIN.pem` rebuilds the system part of someone's image
-  from this checkout, their `made` and the chain their server shows (`openssl s_client
-  -showcerts`), and says whether it matches. It needs the assembler `made` names (NASM
-  3.01).
+- `tools/repro.sh system MADE` rebuilds the system of someone's image from this checkout
+  and their `made` alone (nothing of their site or certificate), and says whether it
+  matches. It needs the assembler `made` names (NASM 3.01). Without options the hash is
+  that of the system `make systems` ships for the variant.
 - `tools/repro.sh` alone (seconds; suite's `repro`): two builds under different folder,
   umask, time zone, locale and file order are identical; a site packs the same under
-  another machine's /etc/mime.types; the keyless one differs in 32 bytes only; the
-  system part rebuilt from `made` matches.
+  another machine's /etc/mime.types; the keyless one differs in 32 bytes only; `make
+  systems` twice gives the same bytes; the image `make` made is the shipped system and
+  `tools/mkimage.py`'s part, byte for byte, and its disk `mkdisk.py`'s of the shipped
+  `boot.bin` and `efi.bin`; three other sites, certificates and addresses (one of them
+  ending beyond 2 MiB) have the same system hash; the system rebuilt from `made` matches.
 
 ## Packing
 
@@ -293,7 +317,7 @@ Host, requests in pieces or over 4 KB, half-closes, clients that disappear.
   are idle loop turns (× 4,096) and time (× 2^24 cycles). `DEBUG=3`: DHCP requests sent
   and yeses accepted; `DHMAX=n` caps leases at n seconds. Not for images that are
   measured or kept running.
-- `python3 tools/jcc.py build/os.lst [ROUTINE...]` lists jumps that cross or end on a
+- `python3 tools/jcc.py build/sys/system.lst [ROUTINE...]` lists jumps that cross or end on a
   32-byte boundary (make runs it for `HOT`'s routines). `... mask ROUTINE` gives the
   start addresses where a routine has none, as `HOT` takes them; `fit` also shows what
   would lie on a boundary; `ROUTINE:loops` counts only jumps in loops.

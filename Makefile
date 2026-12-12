@@ -1,16 +1,25 @@
-# B: where generated files go. CERT: the server's identity (see tools/gen.py). Both can be
-# set to build a second image, e.g. `make B=build-real CERT=cert-real`.
+# Two steps, as k15-studio takes them: the system (src/os.asm assembled: the same bytes for
+# every site, certificate, key and address; `make system`, `make systems`), then the image
+# (tools/mkimage.py: the system, and behind it the descriptor, the key, the certificate
+# chain and the site) and the disk around it (tools/mkdisk.py).
+#
+# B: where generated files go (the system's in $(B)/sys). CERT: the server's identity (see
+# tools/gen.py). Both can be set to build a second image, e.g. `make B=build-real CERT=cert-real`.
 # IP: the address the server answers on, if the image is to have one of its own. Without it
 # (the default) the image asks for its address where it boots (DHCP), and is not tied to a
 # machine. For a real server: `make B=build-hz CERT=cert-hz NAME=<name or IP in the certificate>`.
+# IP6: an IPv6 address for the image as well (it is not asked for anywhere: a host says
+# which one a machine has). Without it the image has no IPv6 in it.
 B ?= build
 CERT ?= cert
 IP ?=
-OURIP := $(if $(IP),-DOURIP=$(shell python3 -c 'import ipaddress; print("0x" + ipaddress.IPv4Address("$(IP)").packed[::-1].hex())'),)
-# IP6: an IPv6 address for the image as well (it is not asked for anywhere: a host says
-# which one a machine has). Without it the image has no IPv6 in it.
 IP6 ?=
-OURIP6 := $(if $(IP6),$(shell python3 -c 'import ipaddress; b = ipaddress.IPv6Address("$(IP6)").packed; print("-DIP6A=0x%016x -DIP6B=0x%016x" % (int.from_bytes(b[:8], "little"), int.from_bytes(b[8:], "little")))'),)
+# The variant of the system: with an address of its own (FIXIP=1), else with a DHCP client;
+# with IPv6 (V6=1), else without. IP and IP6 say them, and their values go into the image
+# alone (the descriptor); for a system alone (make system), FIXIP=1 and V6=1.
+FIXIP ?= $(if $(IP),1,0)
+V6 ?= $(if $(IP6),1,0)
+VARDEF := $(if $(filter 1,$(FIXIP)),-DOURIP,) $(if $(filter 1,$(V6)),-DOURIP6,)
 # CAP=n (tests): no more than n slots in each connection table, however much memory there is.
 # IDLE=n (tests): how long a connection must have been quiet to be replaced when there is no room
 # TSHARE=n: the table of TLS connections gets 1/2^n of the memory (default 3: an eighth), the
@@ -44,33 +53,89 @@ export P80 HSTS CACHE HEADERS COMPRESS
 # RACE=n (tests): the timer stops in the middle of a connection it has in hand (tools/racetest.py)
 WIN ?=
 WINDEF := $(if $(WIN),-DWIN=$(WIN),) $(if $(WXTEST),-DWXTEST=$(WXTEST),) $(if $(WXOPEN),-DWXOPEN,) $(if $(WXPAD),-DWXPAD,) $(if $(ISNTOP),-DISNTOP=$(ISNTOP),) $(if $(ISNBITS),-DISNBITS=$(ISNBITS),) $(if $(KEYLIFE),-DKEYLIFE=$(KEYLIFE),) $(if $(STLIFE),-DSTLIFE=$(STLIFE),) $(if $(NOTSO),-DNOTSO,) $(if $(BIGSH),-DBIGSH=$(BIGSH),) $(if $(RACE),-DRACE=$(RACE),)
+# (the options of a system: all of the above but the site's. `make systems` says none of them)
+OPTS := CAP IDLE TSHARE DEBUG LIFE DHMAX WIN WXTEST WXOPEN WXPAD ISNTOP ISNBITS KEYLIFE STLIFE NOTSO BIGSH RACE
 
 # the routines a handshake spends its time in: none of their jumps may lie on a 32-byte
 # boundary (tools/jcc.py; of `xdh` and `seal` the jumps inside loops)
 HOT := shablk xdh:loops cswap comb select vm fas fmul fsqr fmul1 inv seal:loops ks64 gh1 aeskey aes4
 
-# (the image, its listing and the disk hold the private key, and so does the tests' object
+# (the image, the disk and gen.py's regs.inc hold the private key, and so do the tests' object
 # and what is linked with it: for their owner's eyes only from the moment they are made
-# (umask 077), and if they were there before (chmod))
-# The image: hand-written assembly (src/os.asm) -> flat binary, loaded at 1 MiB and a few
-# bytes (DELTA, below); and a disk image that boots it (tools/mkdisk.py): the boot sector
-# (src/boot.asm, for a BIOS), then a partition with the image in it, and what UEFI
-# firmware starts (src/efi.asm). os.asm includes the other files of src/, a subsystem
-# each: one unit for the assembler.
+# (umask 077), and if they were there before (chmod). The system holds no secret.)
+# os.asm includes the other files of src/, a subsystem each: one unit for the assembler.
 OS := $(filter-out src/boot.asm src/efi.asm,$(wildcard src/*.asm))
+S := $(B)/sys
+PACKED := $(B)/site.inc $(B)/site.bin
 all: $(B)/disk.img
 
+# $(B)/ip, ip6, $(S)/opts, names.conf, site.conf change when the addresses, the system's
+# variant and options, the names, or the site's settings and files (names, sizes, times) do
 $(B)/ip: FORCE
 	@mkdir -p $(B)
 	@printf '%s' '$(IP)' > $@.$$$$; if cmp -s $@.$$$$ $@; then rm $@.$$$$; else mv $@.$$$$ $@; fi
 $(B)/ip6: FORCE
 	@mkdir -p $(B)
 	@printf '%s' '$(IP6)' > $@.$$$$; if cmp -s $@.$$$$ $@; then rm $@.$$$$; else mv $@.$$$$ $@; fi
+$(S)/opts: FORCE
+	@mkdir -p $(S)
+	@printf '%s' '$(strip $(ASDEF))' > $@.$$$$; if cmp -s $@.$$$$ $@; then rm $@.$$$$; else mv $@.$$$$ $@; fi
 FORCE:
 
-$(B)/disk.img: src/boot.asm src/efi.asm $(B)/os.bin tools/mkdisk.py
-	nasm -f bin -o $(B)/boot.bin src/boot.asm
-	nasm -f bin -o $(B)/efi.bin src/efi.asm
+# ---- The system ---------------------------------------------------------------------------
+# Hand-written assembly (src/os.asm) -> a flat binary, loaded at 1 MiB and a few bytes
+# (DELTA, below), with the curves' public part (tools/gen.py --public). Nothing of a site, a
+# certificate, a key or an address is in it: what differs between images is read at run time
+# from the descriptor behind it (src/os.asm: D_...). It is assembled twice. Memory is barred
+# from execution a page at a time, so the system's code has to end where a page ends, and
+# nothing is padded for that: it is loaded DELTA bytes above 1 MiB instead (its header says
+# where). The first time says where the code ends (-DSIZING: the last four bytes of
+# $(S)/sizing), DELTA is what puts a page boundary there, a multiple of 64, and the second
+# time is the system. (src/os.asm, `codend`, refuses any other DELTA.) So DELTA, and the
+# padding in front of the HOT routines, is found once for each system, never for a site.
+ASDEF := $(VARDEF) $(TABLEDEF) $(DEBUGDEF) $(WINDEF)
+$(S)/ec.inc $(S)/step.inc $(S)/curve.inc &: tools/gen.py tools/ec.py
+	@mkdir -p $(S)
+	python3 tools/gen.py --public $(S)
+$(S)/system.bin: $(OS) $(S)/ec.inc $(S)/step.inc $(S)/curve.inc $(S)/opts
+	@nasm -f bin $(ASDEF) -DSIZING -I$(S)/ -Isrc/ -o $(S)/sizing src/os.asm
+	@echo "-DDELTA=$$(( (4096 - $$(tail -c 4 $(S)/sizing | od -An -tu4) / 64 * 64 % 4096) % 4096 ))" > $(S)/delta
+	nasm -f bin $(ASDEF) $$(cat $(S)/delta) -I$(S)/ -Isrc/ -o $@ -l $(S)/system.lst src/os.asm
+	@echo "system: $$(stat -c %s $@) bytes ($$(python3 -c 'import sys; sys.path.insert(0, "tools"); import mkimage; print(mkimage.variant(mkimage.sysid(open("$@", "rb").read())["flags"]))'))"
+	@python3 tools/jcc.py $(S)/system.lst $(HOT) || echo "(these jumps lie on 32-byte boundaries: see HOT in src/os.asm)"
+$(B)/boot.bin: src/boot.asm
+	@mkdir -p $(B)
+	nasm -f bin -o $@ src/boot.asm
+$(B)/efi.bin: src/efi.asm
+	@mkdir -p $(B)
+	nasm -f bin -o $@ src/efi.asm
+system: $(S)/system.bin
+
+# The systems k15-studio ships: every variant (an address of its own or DHCP, IPv6 or none),
+# each in systems/ as x86-{dhcp,fixed}[-v6].bin, with what makes the disk (boot.bin, efi.bin:
+# the same for all of them) and SHA256SUMS. Made with none of the options above.
+SYSTEMS := x86-dhcp x86-dhcp-v6 x86-fixed x86-fixed-v6
+systems:
+	@set -e; for s in $(SYSTEMS); do \
+	  f=0; v=0; case $$s in *-fixed*) f=1;; esac; case $$s in *-v6) v=1;; esac; \
+	  $(MAKE) --no-print-directory B=build-sys/$$s FIXIP=$$f V6=$$v IP= IP6= $(OPTS:%=%=) system; \
+	  mkdir -p systems; cp build-sys/$$s/sys/system.bin systems/$$s.bin; done
+	@$(MAKE) --no-print-directory B=build-sys build-sys/boot.bin build-sys/efi.bin
+	@cp build-sys/boot.bin build-sys/efi.bin systems/
+	@cd systems && sha256sum $(SYSTEMS:%=%.bin) boot.bin efi.bin > SHA256SUMS && cat SHA256SUMS
+
+# ---- The image and the disk ---------------------------------------------------------------
+# The image: the system, and behind it the descriptor, the key, the chain and the site
+# (tools/mkimage.py: what k15-studio does too); then the disk that boots it (tools/mkdisk.py):
+# the boot sector (src/boot.asm, for a BIOS), then a partition with the image in it, and
+# what UEFI firmware starts (src/efi.asm).
+$(B)/os.bin: $(S)/system.bin tools/mkimage.py $(B)/gen.inc $(B)/regs.inc $(PACKED) $(B)/ip $(B)/ip6
+	umask 077; python3 tools/mkimage.py $(S)/system.bin $(B) $@ $(if $(IP),-4 $(IP)) $(if $(IP6),-6 $(IP6))
+	@chmod go= $@
+	@python3 tools/made.py $(B) $(ASDEF) $$(cat $(S)/delta)
+	@echo "image: $$(stat -c %s $@) bytes: the system $$(stat -c %s $(S)/system.bin), the descriptor, key and chain $$(( $$(stat -c %s $@) - $$(stat -c %s $(S)/system.bin) - $$(stat -c %s $(B)/site.bin) )), the site $$(stat -c %s $(B)/site.bin)"
+
+$(B)/disk.img: $(B)/boot.bin $(B)/efi.bin $(B)/os.bin tools/mkdisk.py tools/mkimage.py
 	umask 077; python3 tools/mkdisk.py $(B)/boot.bin $(B)/efi.bin $(B)/os.bin $@
 	@chmod go= $@
 
@@ -89,7 +154,7 @@ endif
 # no server.key): the same bytes as the one that has the key, but for the key's 32. For
 # comparing (tools/repro.sh; $(B)/made says what an image is without its key): it cannot sign.
 KEYLESS ?=
-GEN := $(B)/gen.inc $(B)/ec.inc $(B)/step.inc $(B)/regs.inc $(B)/conf.inc
+GEN := $(B)/gen.inc $(B)/ec.inc $(B)/step.inc $(B)/regs.inc $(B)/conf.inc $(B)/curve.inc
 ID := $(if $(KEYLESS),,$(CERT)/server.key) $(CERT)/server.pem
 $(ID) &:
 	@mkdir -p $(B)
@@ -106,29 +171,12 @@ $(GEN) &: tools/gen.py tools/ec.py $(ID) $(B)/names.conf
 # The site: every file under $(SITE) as the response it is sent as, and the table of paths.
 # It is made again when $(B)/site.conf changes, which lists the settings and the files
 # (names, sizes, times: file names are not for make to read).
-PACKED := $(B)/site.inc $(B)/site.bin
 $(B)/site.conf: FORCE
 	@mkdir -p $(B)
 	@{ printf '%s\n' '$(SITE)' "$$P80" "$$HSTS" "$$CACHE" "$$HEADERS" "$$COMPRESS"; find $(SITE) -type f -printf '%p %s %T@\n' | sort; } > $@.$$$$; \
 	 if cmp -s $@.$$$$ $@; then rm $@.$$$$; else mv $@.$$$$ $@; fi
 $(PACKED) &: tools/pack.py $(B)/site.conf $(GEN)
 	python3 tools/pack.py $(SITE) $(B)
-
-# It is assembled twice. Memory is barred from execution a page at a time, so the image's
-# code has to end where a page ends, and nothing is padded for that: the image is loaded
-# DELTA bytes above 1 MiB instead (its header says where). The first time says where the
-# code ends (-DSIZING: the last four bytes of $(B)/os.sizing, which is then emptied: it
-# is an image, key and all), DELTA is what puts a page boundary there, a multiple of
-# 64, and the second time is the image. (src/os.asm, `codend`, refuses any other DELTA.)
-ASDEF := $(OURIP) $(OURIP6) $(TABLEDEF) $(DEBUGDEF) $(WINDEF)
-$(B)/os.bin: $(OS) $(GEN) $(PACKED) $(B)/ip $(B)/ip6
-	@umask 077; nasm -f bin $(ASDEF) -DSIZING -I$(B)/ -Isrc/ -o $(B)/os.sizing src/os.asm
-	@echo "-DDELTA=$$(( (4096 - $$(tail -c 4 $(B)/os.sizing | od -An -tu4) / 64 * 64 % 4096) % 4096 ))" > $(B)/delta; : > $(B)/os.sizing
-	umask 077; nasm -f bin $(ASDEF) $$(cat $(B)/delta) -I$(B)/ -Isrc/ -o $@ -l $(B)/os.lst src/os.asm
-	@chmod go= $@ $(B)/os.lst
-	@python3 tools/made.py $(B) $(ASDEF) $$(cat $(B)/delta)
-	@echo "image: $$(stat -c %s $@) bytes, of which the site: $$(stat -c %s $(B)/site.bin)"
-	@python3 tools/jcc.py $(B)/os.lst $(HOT) || echo "(these jumps lie on 32-byte boundaries: see HOT in src/os.asm)"
 
 # asm crypto checked against pyca/cryptography on the host (the asm calls and pushes as it
 # likes: no red zone; and it wants its buffers below 4 GiB: no PIE)
@@ -164,4 +212,4 @@ bench: $(B)/test_asm test/bench.c
 	@chmod go= $(B)/bench_asm
 	$(B)/bench_asm
 
-.PHONY: all test outside ct bench FORCE
+.PHONY: all system systems test outside ct bench FORCE

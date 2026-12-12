@@ -219,8 +219,7 @@ def gone():
             return "port 80 does not answer"
         plain.append(s)
     if os.environ.get("MON"):
-        site_len = os.path.getsize(os.path.join(os.environ.get("B", "build"), "site.bin"))
-        pt_ptr = ((0x110000 + site_len + 0x1FFFFF) >> 21 << 21) + 0x0F220
+        pt_ptr = 0x200000 + 0x0F220     # (PT, in BSS: at 2 MiB as the page tables show it, whatever the image's length)
         mon = socket.socket(socket.AF_UNIX)
         mon.settimeout(5)
         mon.connect(os.environ["MON"])

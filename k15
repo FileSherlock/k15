@@ -131,16 +131,18 @@ build() {
   printf 'site=%q\nname=%q\nip=%q\ncert=%q\np80=%q\nhsts=%q\ncache=%q\nheaders=%q\nsans=%q\ncompress=%q\nip6=%q\n' \
     "$1" "$2" "$3" "$4" "$6" "$7" "$8" "$9" "${10}" "${11:-1}" "${12:-}" > "$5/pack.conf"
   chmod -R go= "$5" "$4"
-  local total site_bytes name
+  local total sys_bytes site_bytes name
   total=$(stat -c %s "$5/os.bin")
+  sys_bytes=$(stat -c %s "$5/sys/system.bin")
   site_bytes=$(stat -c %s "$5/site.bin")
   name=$(cat "$5/name")
-  echo "$5/os.bin: $total bytes ($((total - site_bytes)) of system, $site_bytes of site), for https://$name/ on ${3:-the address it is given where it boots (DHCP)}${12:+ and ${12}}"
+  echo "$5/os.bin: $total bytes ($sys_bytes of system, $((total - sys_bytes - site_bytes)) of descriptor, key and certificates, $site_bytes of site), for https://$name/ on ${3:-the address it is given where it boots (DHCP)}${12:+ and ${12}}"
   if [[ -s $5/ca.pem ]]; then
     echo "its certificate is under a private CA: clients need $5/ca.pem (curl --cacert $5/ca.pem)"
   fi
-  # (what anybody can make again from the source, the certificate and the site: tools/repro.sh)
-  echo "without its key: sha256 $(sed -n 's/^  the image .*: //p' "$5/made") (the system alone: $(sed -n 's/^  the system .*: //p' "$5/made"); $5/made says how it was made)"
+  # (what anybody can make again from the source, the certificate and the site: tools/repro.sh;
+  # the system is the same for every site: the one `make systems` ships for its variant)
+  echo "without its key: sha256 $(sed -n 's/^  the image .*: //p' "$5/made") (the system alone, $(sed -n 's/^system: \([^,]*\),.*/\1/p' "$5/made"): $(sed -n 's/^  the system .*: //p' "$5/made"); $5/made says how it was made)"
   # shellcheck disable=SC2086
   local no
   no=$(lacks "$4/server.pem" "$2" ${10})

@@ -76,7 +76,7 @@ OUT=$(tools/tlsprobe.sh "127.0.0.1:$PORT" $CAF) || { echo "FAIL: a scanner's que
 
 SIZE=$(stat -c %s "$IMG")
 echo "PASS  image=$IMG  size=${SIZE} bytes"
-LST=${IMG%.bin}.lst
+LST=$B/sys/system.lst
 if [[ -f "$LST" ]]; then
   echo "--- largest routines/data (bytes) ---"
   python3 tools/sizes.py "$LST" 14
