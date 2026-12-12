@@ -101,7 +101,7 @@ $(S)/system.bin: $(OS) $(S)/ec.inc $(S)/step.inc $(S)/curve.inc $(S)/opts
 	@nasm -f bin $(ASDEF) -DSIZING -I$(S)/ -Isrc/ -o $(S)/sizing src/os.asm
 	@echo "-DDELTA=$$(( (4096 - $$(tail -c 4 $(S)/sizing | od -An -tu4) / 64 * 64 % 4096) % 4096 ))" > $(S)/delta
 	nasm -f bin $(ASDEF) $$(cat $(S)/delta) -I$(S)/ -Isrc/ -o $@ -l $(S)/system.lst src/os.asm
-	@echo "system: $$(stat -c %s $@) bytes ($$(python3 -c 'import sys; sys.path.insert(0, "tools"); import mkimage; print(mkimage.variant(mkimage.sysid(open("$@", "rb").read())["flags"]))'))"
+	@echo "system: $$(stat -c %s $@) bytes ($$(python3 -c 'import sys; sys.path.insert(0, "tools"); import mkimage; print(mkimage.variant(mkimage.sysid(open("$@", "rb").read())))'))"
 	@python3 tools/jcc.py $(S)/system.lst $(HOT) || echo "(these jumps lie on 32-byte boundaries: see HOT in src/os.asm)"
 $(B)/boot.bin: src/boot.asm
 	@mkdir -p $(B)
@@ -113,12 +113,14 @@ system: $(S)/system.bin
 
 # The systems k15-studio ships: every variant (an address of its own or DHCP, IPv6 or none),
 # each in systems/ as x86-{dhcp,fixed}[-v6].bin, with what makes the disk (boot.bin, efi.bin:
-# the same for all of them) and SHA256SUMS. Made with none of the options above.
+# the same for all of them) and SHA256SUMS. Made with none of the options above, and each must
+# say so and name its variant (tools/mkimage.py shipped) before its sum is written.
 SYSTEMS := x86-dhcp x86-dhcp-v6 x86-fixed x86-fixed-v6
 systems:
 	@set -e; for s in $(SYSTEMS); do \
 	  f=0; v=0; case $$s in *-fixed*) f=1;; esac; case $$s in *-v6) v=1;; esac; \
 	  $(MAKE) --no-print-directory B=build-sys/$$s FIXIP=$$f V6=$$v IP= IP6= $(OPTS:%=%=) system; \
+	  python3 tools/mkimage.py shipped $$s build-sys/$$s/sys/system.bin; \
 	  mkdir -p systems; cp build-sys/$$s/sys/system.bin systems/$$s.bin; done
 	@$(MAKE) --no-print-directory B=build-sys build-sys/boot.bin build-sys/efi.bin
 	@cp build-sys/boot.bin build-sys/efi.bin systems/
@@ -132,7 +134,7 @@ systems:
 $(B)/os.bin: $(S)/system.bin tools/mkimage.py $(B)/gen.inc $(B)/regs.inc $(PACKED) $(B)/ip $(B)/ip6
 	umask 077; python3 tools/mkimage.py $(S)/system.bin $(B) $@ $(if $(IP),-4 $(IP)) $(if $(IP6),-6 $(IP6))
 	@chmod go= $@
-	@python3 tools/made.py $(B) $(ASDEF) $$(cat $(S)/delta)
+	@python3 tools/made.py $(B) nasm $(ASDEF) $$(cat $(S)/delta)
 	@echo "image: $$(stat -c %s $@) bytes: the system $$(stat -c %s $(S)/system.bin), the descriptor, key and chain $$(( $$(stat -c %s $@) - $$(stat -c %s $(S)/system.bin) - $$(stat -c %s $(B)/site.bin) )), the site $$(stat -c %s $(B)/site.bin)"
 
 $(B)/disk.img: $(B)/boot.bin $(B)/efi.bin $(B)/os.bin tools/mkdisk.py tools/mkimage.py

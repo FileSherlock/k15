@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""made.py OUT [NASM DEFINES]: how the image in OUT was made, and what it is without its key.
+"""made.py OUT AS [WHAT AS WAS TOLD]: how the image in OUT was made, and what it is without its key.
 
-Writes OUT/made (what `make` runs after tools/mkimage.py has made OUT/os.bin): the commit,
-the assembler and what else had a hand in it, the system (its variant, what the assembler
-was told, its hash: the same as that of the system `make systems` ships for the variant,
-if nothing else was said), what the descriptor says (no secret), the certificate chain's
-hash, how the site was packed (from the environment, as tools/pack.py had it), and three
-hashes of the image with the 32 bytes of its private key set to zero: of its system, of
-the site, of the whole.
+Writes OUT/made (what `make` runs after tools/mkimage.py has made the image, here and in
+k15-arm): the commit of the source make ran in, the assembler (AS: nasm, or k15-arm's GNU
+as) and what else had a hand in it, the system (its variant, what the assembler was told,
+its hash: the same as that of the system `make systems` ships for the variant, if nothing
+else was said), what the descriptor says (no secret), the certificate chain's hash, how the
+site was packed (from the environment, as tools/pack.py had it), and three hashes of the
+image with the 32 bytes of its private key set to zero: of its system, of the site, of the
+whole.
 
 An image holds its key, so nobody else can be given it; but everything else in it is
 made of things anybody can have (the source, the certificate chain the server shows, the
@@ -26,10 +27,15 @@ import zlib
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mkimage  # noqa: E402
 
-out = sys.argv[1]
-defines = " ".join(sys.argv[2:]).split()
-image = bytearray(open(f"{out}/os.bin", "rb").read())
-system = open(f"{out}/sys/system.bin", "rb").read()
+out, assembler = sys.argv[1:3]
+defines = " ".join(sys.argv[3:]).split()
+if assembler == "nasm":
+    files, version = ("os.bin", "sys/system.bin", "gen.inc"), "-v"
+else:                                            # (k15-arm's: of ASFLAGS, the defines alone)
+    files, version = ("kernel8.img", "system.bin", "k15/gen.inc"), "--version"
+    defines = [w for i, d in enumerate(defines) if d == "--defsym" for w in defines[i:i + 2]]
+image, system, gen = (open(f"{out}/{f}", "rb").read() for f in files)
+image = bytearray(image)
 site = open(f"{out}/site.bin", "rb").read()
 sid, d = mkimage.verify(system, bytes(image))
 at = len(system) + mkimage.D_KEY                 # where the key is: behind the descriptor
@@ -63,26 +69,16 @@ def brotli():
     return "none"
 
 
-def show(n, v):
-    import ipaddress
-    if n == "IP6":
-        return str(ipaddress.IPv6Address(v)) if any(v) else "none"
-    if n == "OURIP":
-        return str(ipaddress.IPv4Address(v.to_bytes(4, "little"))) if v else "none"
-    return str(v)
-
-
-here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-commit = said("git", "-C", here, "rev-parse", "HEAD") or "?"
-if said("git", "-C", here, "status", "--porcelain", "--untracked-files=no"):
+commit = said("git", "rev-parse", "HEAD") or "?"
+if said("git", "status", "--porcelain", "--untracked-files=no"):
     commit += " and changes that are not committed"
 with open(f"{out}/made", "w") as f:
     f.write(f"""commit: {commit}
-assembler: {said("nasm", "-v")}
-system: {mkimage.variant(sid["flags"])}, {len(system)} bytes, sha256 {hashlib.sha256(system).hexdigest()}
+assembler: {said(assembler, version)}
+system: {mkimage.variant(sid)}, {len(system)} bytes, sha256 {hashlib.sha256(system).hexdigest()}
 defines: {" ".join(defines)}
-descriptor: {" ".join(f"{n}={show(n, d[n])}" for n in mkimage.NAMES)}
-chain: {hashlib.sha256(open(f"{out}/gen.inc", "rb").read()).hexdigest()}
+descriptor: {" ".join(f"{n}={mkimage.show(n, d[n])}" for n in sid["m"].NAMES)}
+chain: {hashlib.sha256(gen).hexdigest()}
 site: NAME={open(f"{out}/name").read().strip()} P80={os.environ.get("P80", "page")} HSTS={os.environ.get("HSTS", "")} CACHE={os.environ.get("CACHE", "600")} COMPRESS={os.environ.get("COMPRESS", "1")} HEADERS={os.environ.get("HEADERS", "")}
 packed with: Python {sys.version.split()[0]}, zlib {zlib.ZLIB_RUNTIME_VERSION}, brotli: {brotli()}
 key: {"none (an image for comparing: it cannot sign)" if keyless else "its 32 bytes"} at {at}

@@ -62,7 +62,9 @@ docs/server.md. Everything it makes is readable by its owner only (umask 077).
   answer, the responses, their forms, 304s and ETags, the paths' records; the path table
   has an empty place), EECERT is gen.py's and its first certificate is for the key, and
   memory, addresses and the handshake buffer are as the length, the variant and the
-  chain make them; it prints the descriptor. `make` runs the same check on what it makes,
+  chain make them; it prints the descriptor. `tools/mkimage.py shipped NAME SYSTEM` (in
+  `make systems`) says whether a system is the plain one of that name. k15-arm's systems
+  are known to the same tools. `make` runs the same check on what it makes,
   and `tools/mkdisk.py` takes no image that fails it. `tools/verifytest.py SYSTEM IMAGE`
   (in `tools/repro.sh`) changes an image 24 ways, each of which must be refused. The
   tool refuses a system of another descriptor version (SYSID), and addresses the

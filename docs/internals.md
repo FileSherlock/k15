@@ -80,8 +80,8 @@ Read the part you are about to change; `tools/ec.py` has the curve code's other 
   the system, then at `codend` (= `DESC`) the descriptor (80 bytes), the key (32), EECERT,
   the site, with nothing between (what k15-studio does too). The key is those 32 bytes, and
   nothing else in the image depends on it.
-- **The descriptor** (`D_...` in os.asm, the same layout in mkimage.py and k15-arm's, with
-  `D_LOW` in arm's spare bytes): our addresses (`D_OURIP`, `D_IP6`), the chain's length,
+- **The descriptor** (`D_...` in os.asm, the same layout in mkimage.py and in k15-arm,
+  where `D_LOW` is zeros): our addresses (`D_OURIP`, `D_IP6`), the chain's length,
   where the site and its tables are and what port 80 says, the 404/405/400 responses, a
   handshake buffer's size (`D_HS_SHIFT`), and what memory looks like (`D_LOW`, `D_BSSOFF`,
   `D_ROLAST`). The code reads it where it lies: `[DESC + D_...]`, RIP-relative. Numbers

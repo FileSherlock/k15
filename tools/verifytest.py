@@ -1,16 +1,17 @@
 #!/usr/bin/env python3
 """verifytest.py SYSTEM IMAGE: tools/mkimage.py's `verify` (and so tools/mkdisk.py, which takes
-only what it takes) against images that are SYSTEM and something else behind it.
+only what it takes) against images that are SYSTEM (k15's, or k15-arm's) and something else
+behind it.
 
 IMAGE is one `make` made of SYSTEM (with a site whose files have compressed forms and 304s:
 tools/mksite.py's). It must pass. Then it is changed in one way at a time, each of them a
 number of the image's that the code reads through, or bytes it sends, made to point at
-something it must not (the key above all: port 80's answer, a response, an ETag, a path's
-record moved onto it), or to be what make() never makes (a chain that is not gen.py's, or
+something it must not (AWAY: the key above all, which k15's code would reach; port 80's
+answer, a response, an ETag, a path's record moved there), or to be what make() never makes (a chain that is not gen.py's, or
 not for the key; a table the walk does not end in; memory that is not where the image
 ends). Every one must be refused, by `verify` and by mkdisk's `locate`; each would pass the
 checks `verify` had before it followed the tables (descriptor and lengths alone), so each is
-a control too: the first, port 80's answer on the key, is what such an image served.
+a control too: the first, port 80's answer on the key, is what such an x86 image served.
 """
 import os
 import struct
@@ -26,10 +27,13 @@ system, good = (open(p, "rb").read() for p in sys.argv[1:3])
 sid = m.sysid(system)
 AT = len(system)
 D0 = m.descriptor(good, AT)
-SITE = AT + D0["SITE_OFF"]
+SITE = sid["base"] + D0["SITE_OFF"]
 N = D0["SITE_LEN"]
 NRESP = max(D0["A_404"], D0["A_405"], D0["A_400"]) + 1
-WRAP = (m.D_KEY - D0["SITE_OFF"]) % (1 << 32)       # from the site's start, round 2^32, to the key
+# From the site's start: round 2^32 to the key; or, for k15-arm, whose code adds an offset in 64
+# bits and so never gets in front of the site, to the BSS behind it
+X86 = sid["m"] is m.X86
+AWAY, WHERE = ((AT + m.D_KEY - SITE) % (1 << 32), "on the key") if X86 else (N + m.MB2, "far behind the site")
 
 
 def with_desc(img, **kw):
@@ -72,22 +76,22 @@ def a_path(flag):
     sys.exit("verifytest.py: the site has no file with flag %d: make it with tools/mksite.py" % flag)
 
 
-def p80_on_key(img):
-    return with_desc(img, P80_OFF=WRAP, P80_LEN=32, OBMAX_DIV_P80=m.OBMAX // 32, P80_ROOM=4096 - 32)
+def p80_away(img):
+    return with_desc(img, P80_OFF=AWAY, P80_LEN=32, OBMAX_DIV_P80=m.OBMAX // 32, P80_ROOM=4096 - 32)
 
 
-def response_on_key(img):
-    return poke(img, resp_at(D0["A_404"]), "<III", WRAP, 32, 32)
+def response_away(img):
+    return poke(img, resp_at(D0["A_404"]), "<III", AWAY, 32, 32)
 
 
-def etag_on_key(img):
+def etag_away(img):
     s, off, r = a_path(8)
-    return poke(img, resp_at(r + 1), "<III", WRAP, 51, 51)
+    return poke(img, resp_at(r + 1), "<III", AWAY, 51, 51)
 
 
-def record_on_key(img):
+def record_away(img):
     s, off, r = a_path(8)
-    return poke(img, SITE + 8 * s + 4, "<I", WRAP)
+    return poke(img, SITE + 8 * s + 4, "<I", AWAY)
 
 
 def other_key(img):
@@ -114,15 +118,15 @@ def form_beyond(img):                               # (the 400, the last respons
 
 
 CASES = [
-    ("port 80's answer on the key (P80_OFF round 2^32)", p80_on_key),
+    ("port 80's answer " + WHERE, p80_away),
     ("port 80's answer beyond the site", lambda i: with_desc(i, P80_OFF=N - D0["P80_LEN"] + 1)),
     ("P80_ROOM not what P80_LEN makes", lambda i: with_desc(i, P80_ROOM=D0["P80_ROOM"] + 64)),
-    ("a response on the key (the 404's)", response_on_key),
+    ("a response %s (the 404's)" % WHERE, response_away),
     ("a response one byte beyond the site", lambda i: poke(i, resp_at(NRESP - 1) + 4, "<I", N - resp(i, NRESP - 1)[0] + 1)),
     ("a response's head longer than it", lambda i: poke(i, resp_at(D0["A_404"]) + 8, "<I", resp(i, D0["A_404"])[1] + 1)),
-    ("a 304 (its ETag) on the key", etag_on_key),
+    ("a 304 (its ETag) " + WHERE, etag_away),
     ("a 304 too short for its ETag", lambda i: poke(i, resp_at(a_path(8)[2] + 1) + 4, "<II", 20, 20)),
-    ("a path's record on the key", record_on_key),
+    ("a path's record " + WHERE, record_away),
     ("a path's response not in the table", lambda i: poke(i, SITE + a_path(8)[1], "<H", NRESP)),
     ("a path's response whose forms are not in the table", form_beyond),
     ("a path table without an empty place", full_table),
@@ -133,9 +137,9 @@ CASES = [
     ("a key of n or more", lambda i: poke(i, AT + m.D_KEY, "32s", b"\xff" * 32)),
     ("HS_SHIFT one too small", lambda i: with_desc(i, HS_SHIFT=D0["HS_SHIFT"] - 1)),
     ("EECERT_LEN 64 KiB", lambda i: with_desc(i, EECERT_LEN=0xFFFF)),
-    ("LOW not where the image ends", lambda i: with_desc(i, LOW=D0["LOW"] + m.MB2, BSSOFF=D0["BSSOFF"] + m.MB2)),
-    ("SITE_OFF a byte on", lambda i: with_desc(i, SITE_OFF=D0["SITE_OFF"] + 1)),
-    ("the descriptor's zeros not zeros", lambda i: poke(i, AT + 74, "B", 1)),
+    ("BSSOFF not where the image ends", lambda i: with_desc(i, BSSOFF=D0["BSSOFF"] + m.MB2, LOW=X86 and D0["LOW"] + m.MB2)),
+    ("SITE_OFF one place on", lambda i: with_desc(i, SITE_OFF=D0["SITE_OFF"] + sid["m"].ALIGN)),
+    ("the descriptor's zeros not zeros", lambda i: poke(i, AT + (74 if X86 else m.D_KEY - 1), "B", 1)),
     ("an IPv4 address for a system that asks by DHCP" if not sid["flags"] & m.F_OURIP else "no IPv4 address",
      lambda i: with_desc(i, OURIP=0 if sid["flags"] & m.F_OURIP else 0x0F02000A)),
     ("a byte short", lambda i: i[:-1]),

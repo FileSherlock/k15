@@ -17,7 +17,7 @@ Nothing here ever renews: the certificate is baked into the image.
 
 Outputs, public (what the system is assembled with): ec.inc (curve programs), step.inc (the
 ladder's step), curve.inc (the curves' constants `ecinit` reads). An image's (what
-tools/mkimage.py puts behind the system, and k15-arm's tools/mkimage.py too): gen.inc (TLS
+tools/mkimage.py puts behind the system, k15-arm's too): gen.inc (TLS
 blobs: EECERT), regs.inc (curve constants and the private key: the image is a secret; the
 key is EDC's third 32 bytes), conf.inc (the chain's length, for k15-arm), ca.pem (what
 clients must trust; empty if the chain is a real one) and name (the host name to test with,

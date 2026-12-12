@@ -7,7 +7,10 @@ makes the image, `./k15 run` boots it in QEMU, `./k15 publish FOLDER HOST` puts 
 on a machine in one step (`./k15 deploy HOST`: an image packed here).
 An image is a prebuilt system (`make systems`: four of them, the same bytes for every
 site) with the descriptor, the key, the certificate chain and the site behind it
-(`tools/mkimage.py`, which k15-studio ports; `../k15-arm` does the same on AArch64).
+(`tools/mkimage.py`, which k15-studio ports). `../k15-arm` is the same on AArch64, and
+uses these tools as they are: `gen.py`, `ec.py`, `pack.py`, `mkimage.py` (its classes `X86`
+and `Arm` hold all that differs), `made.py`, `verifytest.py`. After touching one of them:
+`make PLAT=hz` there too (seconds).
 Public at https://github.com/FileSherlock/k15.
 
 This file is rules and the present state, and it is kept short: no history, no
