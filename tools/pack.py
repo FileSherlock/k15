@@ -37,7 +37,9 @@ default) or redirect (with a redirect to https://NAME/, NAME from OUT_DIR/name);
 CACHE = seconds a browser may keep a file (default 600, empty: no such header);
 HSTS = seconds for Strict-Transport-Security (default: no such header);
 HEADERS = further header lines for every file, separated by newlines or by ";;";
-COMPRESS = 0: no compressed forms.
+COMPRESS = 0: no compressed forms;
+MON = 1 (with P80 = redirect): port 80's answer gets a body, a line of zeros, for a system
+that writes what the machine is doing there (k15-arm's MON=1: its src/mon.s).
 The page for unknown paths has every header a file has but Cache-Control; the answers
 without a body (a folder's redirect, the "no" to other methods) have the HSTS one. Port
 80 has none of them: a browser may not believe that header there.
@@ -69,6 +71,7 @@ TYPES = {
 MAX_FILE = 1 << 30      # a response's bytes on the wire are counted in 31 bits
 MAX_SITE = 768 << 20    # the image, and all that boot puts behind it, lies in the first GiB
 OBMAX = 0x40000         # where the answer to one packet is built (src/os.asm): port 80's has to fit
+MONLINE = b"k15 " + b"0" * 128 + b"\n"  # MON=1: what port 80's answer ends with (mkimage.py has the same)
 RECORD = 1418           # a response's bytes in a record, where a segment is 1440 bytes
 PACKED = {".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif", ".woff", ".woff2", ".mp4", ".webm", ".mp3",
           ".zip", ".gz", ".br", ".zst", ".xz", ".bz2", ".7z"}   # compressed as they are: not tried
@@ -240,9 +243,13 @@ def main(site, out):
 
     # port 80: one response for every request
     name = open(os.path.join(out, "name")).read().strip() if os.path.exists(os.path.join(out, "name")) else ""
+    mon = env("MON", "") == "1"
+    if mon and env("P80", "page") != "redirect":
+        sys.exit("pack.py: MON=1 goes with P80=redirect: the machine's numbers take the end of what port 80 says")
     if env("P80", "page") == "redirect":
         host = f"[{name}]" if ":" in name else name
-        head, body = response(b"301 Moved Permanently", [b"Server: k15", b"Location: https://" + host.encode() + b"/"], b"")
+        head, body = response(b"301 Moved Permanently", [b"Server: k15", b"Location: https://" + host.encode() + b"/"],
+                              MONLINE if mon else b"")
         p80 = head + body
     elif front:                             # (the front page, with no word about forms of it)
         head, body = page(b"200 OK", *front)

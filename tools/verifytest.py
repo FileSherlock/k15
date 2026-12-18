@@ -144,6 +144,12 @@ CASES = [
      lambda i: with_desc(i, OURIP=0 if sid["flags"] & m.F_OURIP else 0x0F02000A)),
     ("a byte short", lambda i: i[:-1]),
 ]
+if sid.get("mon"):      # (k15-arm's MON=1: the system writes over the end of port 80's answer)
+    CASES.append(("port 80's answer without the line of zeros for the machine's numbers",
+                  lambda i: poke(i, SITE + D0["P80_OFF"] + D0["P80_LEN"] - 2, "B", 0x31)))
+    CASES.append(("port 80's answer shorter than that line",
+                  lambda i: with_desc(i, P80_OFF=D0["P80_OFF"] + D0["P80_LEN"] - 8, P80_LEN=8,
+                                      OBMAX_DIV_P80=m.OBMAX // 8, P80_ROOM=4096 - 8)))
 
 bad = 0
 ok = not m.check(sid, AT, good)

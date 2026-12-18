@@ -50,6 +50,8 @@ import struct
 import sys
 
 DVER = 1
+MONLINE = b"k15 " + b"0" * 128 + b"\n"  # what port 80's answer ends with for a system that writes the machine's
+                                        # numbers there (k15-arm's MON=1: its os.s, MONPAD digits; pack.py: MON)
 SYSID = struct.Struct("<4sBBBBII")      # magic, version, VFLAGS, ETAG_AT, ETAG_LEN, two words (X86.sid, Arm.sid)
 F_OURIP, F_OURIP6, F_HZ, F_VIRT, F_CRYPTO, F_TSO, F_TEST, F_DEBUG = (1 << i for i in range(8))
 
@@ -128,9 +130,10 @@ class Arm:
 
     @staticmethod
     def sid(size, etag, desc_ro, ramsz):
-        if size % 8:
-            die("that is no k15-arm system (its length)")
-        return dict(base=size - desc_ro, ramsz=ramsz)           # (base: robase)
+        desc_ro, more = desc_ro & 0xFFFF, desc_ro >> 16         # (os.s: VMORE; bit 0: MON)
+        if size % 8 or more > 1:
+            die("that is no k15-arm system this tool knows (its length, or what else it says it is)")
+        return dict(base=size - desc_ro, ramsz=ramsz, mon=more & 1)     # (base: robase)
 
     @staticmethod
     def variant(flags):
@@ -178,8 +181,8 @@ def variant(sid):
     flags = sid["flags"]
     plat, more = sid["m"].variant(flags)
     more += [("test options", flags & F_TEST), ("DEBUG", flags & F_DEBUG)]
-    return "%s-%s%s" % (plat, "fixed" if flags & F_OURIP else "dhcp", "-v6" if flags & F_OURIP6 else "") + \
-        "".join(" " + n for n, yes in more if yes)
+    return "%s-%s%s%s" % (plat, "fixed" if flags & F_OURIP else "dhcp", "-v6" if flags & F_OURIP6 else "",
+                          "-mon" if sid.get("mon") else "") + "".join(" " + n for n, yes in more if yes)
 
 
 def shipped(name, system):
@@ -275,6 +278,9 @@ def make(system, gen, ip=None, ip6=None):
         die("site.inc's path table is not pack.py's")
     if not 1 <= s["P80_LEN"] < OBMAX:
         die("what port 80 says is %d bytes: 1 up to %d (P80=redirect, or a smaller page)" % (s["P80_LEN"], OBMAX - 1))
+    if sid.get("mon") and not site[s["P80_OFF"]:s["P80_OFF"] + s["P80_LEN"]].endswith(MONLINE):
+        die("this system writes the machine's numbers over the end of what port 80 says, and that is not the line "
+            "of zeros for them (pack.py: MON=1 with P80=redirect)")
 
     chain = len(eecert)
     if chain > CHAINMAX:
@@ -390,6 +396,8 @@ def check(sid, at, img):
         bad.append("P80_OFF, P80_LEN: 1 up to %d bytes inside the site" % (OBMAX - 1))
     elif (d["OBMAX_DIV_P80"], d["P80_ROOM"]) != (OBMAX // p80, max(0, 4096 - p80)):
         bad.append("OBMAX_DIV_P80, P80_ROOM: not what P80_LEN makes")
+    elif sid.get("mon") and not img[site + d["P80_OFF"]:site + d["P80_OFF"] + p80].endswith(MONLINE):
+        bad.append("port 80's answer does not end with the line of zeros this system writes its numbers over")
     # the tables (pack.py): the path table, then the responses, 16 bytes each, the last of
     # them the 400 (so many as A_40x say: 0 up to the largest); each response inside the site
     mask, at_off, nresp = d["PT_MASK"], d["AT_OFF"], max(d["A_404"], d["A_405"], d["A_400"]) + 1
