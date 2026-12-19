@@ -49,8 +49,15 @@ done
 # port 80: the same page over plain HTTP, fresh and keep-alive; or, in an image built with
 # P80=redirect, everybody is sent to the site's https address
 if [[ $(head -c 12 "$B/page80.bin") == "HTTP/1.1 301" ]]; then
-  H=$(curl -s --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url} ' "http://127.0.0.1:$HPORT/" "http://127.0.0.1:$HPORT/a/b?c") || { echo "FAIL: curl exit $? (plain HTTP)"; exit 1; }
+  H=$(curl -s --max-time 10 -o /dev/null -o /dev/null -w '%{http_code} %{redirect_url} ' "http://127.0.0.1:$HPORT/" "http://127.0.0.1:$HPORT/a/b?c") || { echo "FAIL: curl exit $? (plain HTTP)"; exit 1; }
   [[ "$H" == "301 https://$NAME/ 301 https://$NAME/ " ]] || { echo "FAIL: port 80 does not redirect: '$H'"; exit 1; }
+  # an image made with MON=1 (its redirect ends with a line for them) says the machine's
+  # numbers there: its processors, and by now the handshakes and requests of the fetches above
+  if [[ $(tail -c 133 "$B/page80.bin" | tr -d '\n') == "k15 $(printf '0%.0s' {1..128})" ]]; then
+    M=$(curl -s --max-time 10 "http://127.0.0.1:$HPORT/") || { echo "FAIL: curl exit $? (the machine's numbers)"; exit 1; }
+    [[ "$M" =~ ^k15\ 0{40}0000000[1-4][0-9a-f]{80}$ ]] || { echo "FAIL: no numbers at the end of what port 80 says: '$M'"; exit 1; }
+    (( 16#${M:108:8} >= 8 && 16#${M:108:8} < 64 && 16#${M:116:8} >= 8 && 16#${M:116:8} < 64 )) || { echo "FAIL: the machine counts ${M:108:8} handshakes and ${M:116:8} requests (hex) after this script's"; exit 1; }
+  fi
 else
   H=$(curl -s --max-time 10 "http://127.0.0.1:$HPORT/" "http://127.0.0.1:$HPORT/x") || { echo "FAIL: curl exit $? (plain HTTP)"; exit 1; }
   [[ "$H" == "$EXPECT"$'\n'"$EXPECT" ]] || { echo "FAIL: plain HTTP got '$H'"; exit 1; }

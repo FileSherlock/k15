@@ -1,5 +1,35 @@
 ; poll.asm: the polling loops of the first processor and the others, the rings frames reach
 ; the others through, and frames to the card. A part of os.asm, which includes it.
+; napon: where a processor enters `poll`. If it is ever to rest there (NAPQ): its table of
+; interrupt handlers is the one with the timer's in it, its APIC is on, and the APIC's
+; timer interrupts once for each count it is given, as number 32 (see NAPT).
+napon:
+%if NAPQ
+        lidt [NAPIDTR]
+        mov rax, APIC + A_COUNT
+        mov dword [rax+A_SVR-A_COUNT], 0x1FF
+        mov dword [rax+A_TIMER-A_COUNT], 32
+        mov dword [rax+A_DIV-A_COUNT], 0xB
+%ifdef WXTEST                   ; (make WXTEST=13 or 14, for tools/wxtest.sh: with the table
+%if WXTEST = 13                 ; that has the timer's handler, a fault is the machine's end
+        ud2                     ; as before; and so is a write to that table. The control,
+%elif WXTEST = 14               ; WXOPEN: `setup` has left the table to be written, with a
+        mov byte [abs NAPIDT], 0 ; handler for that fault in it: back to here.)
+%endif
+%endif
+%endif
+; poll: a processor's life. A turn that found nothing to do, on a processor that has found
+; nothing for NAPK turns (a millisecond or two: so not between the frames of a client that
+; is being served, however few there are), with few connections that wait for an ack
+; (`tqrun` looks at one a turn: NAPQ of them go round in 8 ms then) and no signatures to
+; prepare, ends in a nap: the processor halts, with interrupts on for that one instruction,
+; until the timer it has just set interrupts it, NAPT later (267 us). A frame that comes
+; meanwhile waits that long in the card, and as long again in another processor's ring:
+; the first after a pause, and no other. `napirq` is the timer's handler: it says that the
+; interrupt is handled, and the turn is over. (An interrupt can come nowhere else: they
+; are off. rax is the nap's still.)
+NAPK    equ 0x20                ; (in units of 256 turns; a look at one byte of the count:
+                                ; every 65,536 turns it is 8,192 turns without a nap)
 poll:
 %ifdef LIFE                     ; development builds (make LIFE=n): after n minutes the
         call clock              ; machine is reset, whatever happens: a test server then
@@ -23,8 +53,30 @@ poll:
         call stock
         jmp poll
 .idle:  count 9                 ; (a turn with nothing to do)
+%if NAPQ
+        inc dword [NAPC]
+        cmp byte [NAPC+1], NAPK
+        jb poll
+        mov eax, [TQT]
+        sub eax, [TQH]
+        cmp eax, NAPQ
+        jae poll
+%ifdef MON
+        mov eax, [CPUN]
+        add dword [abs MONV + 4 * M_NAP + rax * 4], NAPU
+%endif
+        mov rax, APIC + A_COUNT
+        mov dword [rax], NAPT
+        sti
+        hlt
+        cli
+        jmp poll
+napirq: mov dword [rax+A_EOI-A_COUNT], 0
+        iretq
+%else
         pause
         jmp poll
+%endif
 
 ; ring1: the next frame in this processor's ring goes through `tcp`; ZF if there is none.
 ; (Clobbers everything.)
@@ -41,6 +93,9 @@ ring1:  mov ebx, [MYRING]
         mov [RXLEN], ecx
         xor edi, edi            ; FR
         rep movsb
+%if NAPQ
+        mov [NAPC], ecx         ; (something to do: no nap for a while)
+%endif
         inc dword [rbx+64]
         test byte [rbx+64], 31  ; (if frames keep coming, the device is told of ours every
         jnz .go                 ; 32 of them)
@@ -106,6 +161,9 @@ drain:  mov esi, [Q0+8]         ; used ring: anything new?
         mov eax, ecx
         stosd
         rep movsb
+%if NAPQ
+        mov [NAPC], ecx         ; (the same for a frame passed on: whose ever it is, the next
+%endif                          ; comes through here)
         inc dword [rbx]
 .give:  mov esi, [Q0+4]         ; give the buffer back
         movzx eax, word [rsi+2]
@@ -119,6 +177,7 @@ drain:  mov esi, [Q0+8]         ; used ring: anything new?
         mov word [rdx], 0
         jmp drain
 .lost:  count 2
+        mcount M_LOST
         jmp .give
 
 ; bdrain: the same, from the middle of long work, on whichever processor: keeps the eight
@@ -152,10 +211,10 @@ apstart: mov esp, STACK
         ja .rest
 %ifdef WXTEST
 %if WXTEST = 7                  ; (the same on a processor that was started up: its table is
-        WXGATE poll             ; at address 0 whatever loaded us)
+        WXGATE napon            ; at address 0 whatever loaded us)
 %endif
 %endif
-        jmp poll
+        jmp napon
 .rest:  hlt
         jmp .rest
 

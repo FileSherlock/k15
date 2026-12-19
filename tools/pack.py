@@ -39,7 +39,7 @@ HSTS = seconds for Strict-Transport-Security (default: no such header);
 HEADERS = further header lines for every file, separated by newlines or by ";;";
 COMPRESS = 0: no compressed forms;
 MON = 1 (with P80 = redirect): port 80's answer gets a body, a line of zeros, for a system
-that writes what the machine is doing there (k15-arm's MON=1: its src/mon.s).
+that writes what the machine is doing there (MON=1: src/seg.asm, `respond`; k15-arm's src/mon.s).
 The page for unknown paths has every header a file has but Cache-Control; the answers
 without a body (a folder's redirect, the "no" to other methods) have the HSTS one. Port
 80 has none of them: a browser may not believe that header there.

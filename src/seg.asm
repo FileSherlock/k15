@@ -9,6 +9,34 @@ respond:
         add esi, [DESC+D_P80_OFF]
         mov ecx, [DESC+D_P80_LEN]
         rep movsb
+%ifdef MON                      ; (make MON=1: the machine's numbers, MONV, over the end of
+        pushad                  ; the answer's last line, in front of its line end, from the
+        mov eax, [abs NCPUM]    ; last one's last digit backwards. Two of them are made here:
+        inc eax                 ; how many processors take frames, and for how many seconds
+        mov [abs MONV], eax     ; the cycle counter has run. Another processor may be
+        call tsc                ; writing the same.)
+        mul qword [TSCM]
+        shr rdx, 11
+        mov [abs MONV + 4 * M_UP], edx
+        dec edi
+        mov esi, MONV + 4 * MONW
+.mc:    sub esi, 4
+        mov edx, [rsi]
+        mov cl, 8               ; (ecx was 0)
+.md:    mov al, dl
+        and al, 15
+        cmp al, 10
+        jb .mg
+        add al, 'a' - '0' - 10
+.mg:    add al, '0'
+        dec edi
+        mov [rdi], al
+        shr edx, 4
+        loop .md
+        cmp esi, MONV
+        ja .mc
+        popad
+%endif
 %ifdef DEBUG
         pushad
         mov al, [abs NCPUM]     ; (the first two digits: how many processors take frames,

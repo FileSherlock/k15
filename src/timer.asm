@@ -178,7 +178,11 @@ tnote:  pushad
 ; is answered again (one at most). (Clobbers everything.)
 tidle:  call clock
         xchg eax, edx
+%if NAPQ
+        push 64                 ; (64 where a turn can end in a nap: once round in a quarter
+%else                           ; of a second then, with 65,536 places)
         push 8
+%endif
         pop rsi
 .next:  mov eax, [abs NCPUM]
         inc eax

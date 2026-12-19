@@ -17,7 +17,8 @@ Read the part you are about to change; `tools/ec.py` has the curve code's other 
   with the previous one), `aesgcm.asm` (`seal`). A conditional must end in the file it
   begins in, so code in the image but not in the host test build (`HOST`) is included
   from inside os.asm's conditional.
-- Runtime: 64-bit long mode, interrupts off, an empty interrupt table on every processor
+- Runtime: 64-bit long mode, interrupts off but for the one instruction a processor
+  rests in ("Processors"), no handler for any fault on any processor
   (a fault resets the machine), one polling loop per processor. Code from k2 is 32-bit in
   style (`pushad` is a macro for the seven old registers other than the stack pointer);
   r8-r15 belong to the crypto and nobody preserves them. Addresses below 4 GiB live in
@@ -251,6 +252,64 @@ transmit lock or a buffer).
   number after the count was read) waits for the count and halts (`apstart`; if the first
   processor counted none, it waits forever): its turn at the recent SYNs (`tidle`) would
   use the first processor's places.
+- **A processor with nothing to do rests** (`poll`, `napon`, `napirq`; 2026-12-18). A
+  turn of the loop that found no frame, on a processor that has found none for some
+  8,000 turns (`NAPK`: a millisecond or two; a frame it handled or, the first processor,
+  passed on puts the count back), with fewer than 32 connections waiting for an ack
+  (`NAPQ`: `tqrun` looks at one a turn, so they go round in 8 ms) and no signatures to
+  prepare, ends in a nap of 267 us (`NAPT`). `tidle` looks at 64 places a turn, not 8,
+  so that the SYNs of late still go round in a quarter of a second.
+  - How: interrupts are off, and a halted x86 processor is woken by nothing that is off
+    (unlike ARM's `wfi`; `mwait`, which can be, KVM does not give a guest, and `tpause`
+    only the newest of Intel's have). So the nap is `sti`, `hlt`, `cli` with the local
+    APIC's timer set to interrupt once, as number 32: the one interrupt there is, at the
+    one instruction where it can come. Its handler says "handled" and returns
+    (`napirq`). Each processor's APIC is switched on and its timer given that number
+    where the processor enters its loop (`napon`).
+  - The table of handlers (`NAPIDT`, 33 entries) is made at boot in a page of its own
+    that is not written (its page table entry says so before the page is first
+    touched; `CR0.WP`). Entries 0 to 31, the faults', are zeros: "no handler", so a
+    fault can't be delivered, nor can that, and the machine starts over, as with the
+    empty table every processor has until it enters its loop (`tools/wxtest.sh`, 13 and
+    14, with controls). The two old interrupt controllers are told to pass nothing on:
+    with a BIOS they bring its timer 18 times a second.
+  - Why 267 us and not k15-arm's 38: see docs/pitfalls.md (a host's `halt_poll_ns`).
+    It is 7 of k15-arm's naps, and `MON=1` counts it as 7.
+  - What it counts on, and is not checked: the APIC is the one a BIOS leaves (at
+    0xFEE00000, not in x2APIC mode: as the other processors' start counts on; in that
+    mode the timer would never be set and the first nap would be the last), and its
+    timer counts nanoseconds, as KVM's and QEMU's do. Where it counts slower the nap is
+    longer by as much.
+  - Measured in QEMU with KVM (`tools/bench.c` over a tap, 8 s each, a 16-thread Ryzen 7
+    3800X; the host's CPU is QEMU's, in percent of one processor; two rounds each, the
+    images alternated; `make NAPQ=0` is the system as it was):
+
+    | 2 processors                  | `NAPQ=0`             | nap                  |
+    |-------------------------------|----------------------|----------------------|
+    | nobody asks: host CPU         | 200                  | 8 to 9               |
+    | handshakes, one at a time     | 1,937 to 1,966/s, 0.47 ms | 1,903 to 1,918/s, 0.49 ms |
+    | requests, one kept connection | 28,300 to 28,800/s   | 29,400 to 29,600/s   |
+    |   host CPU                    | 274                  | 216                  |
+    | handshakes, 64 at a time      | 11,780 to 11,980/s   | 11,740 to 11,830/s   |
+    | requests, 64 kept connections | 136,900 to 137,700/s | 134,000 to 139,900/s |
+
+    With 4 processors (once each): nobody asks 400 and 17 to 19; 1,906 and 1,864
+    handshakes a second one at a time; 26,950 and 28,450 requests on one kept connection
+    (host CPU 473 and 229); 10,950 and 11,250 handshakes with 64 at a time; 131,900 and
+    128,700 requests on 64 kept connections. The 2% on handshakes one at a time is the
+    processor that had none of the last few connections and has gone to rest: the next
+    one that is its own waits for the nap's end. Under load nothing rests. On no host
+    yet: what a cloud's host does with a halted processor is not seen from inside.
+- **What the machine is doing** (`make MON=1`, the variant `-mon`; 2026-12-18): eleven
+  numbers in hex over the end of port 80's answer, in the line tools/pack.py leaves
+  for them, in k15-arm's format (docs/commands.md). They are shared by the processors
+  (`MONV`, in low memory; each count is one `lock add`, a nap's its processor's own
+  place), and `respond` writes them as they are when it is asked: no packet has a part
+  in them but by being counted, nothing of a request is in the answer, and it is the
+  same for everyone. What it gives away to whoever reaches port 80: how busy the site
+  is. Seen in QEMU: k15-arm's `tools/mon.py` against it (11,300 to 11,500 handshakes a
+  second shown while `bench.c` counted 11,478; an idle processor reads 4% busy, QEMU's
+  naps being a little longer than asked).
 - **A slot changing processors** (a connection idle for an hour, in a full table) is one
   atomic step on each side. The taker's `cmpxchg` expects the slot's first eight bytes as
   one load read them (`find.used`), C_AGE included, and writes its own there

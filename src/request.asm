@@ -119,6 +119,7 @@ record: pushad
         mov [rbp+C_AS], ax
         mov ecx, [rbp+C_SND]
         mov [rbp+C_RS], ecx     ; and it begins where we are
+        mcount M_REQ
         and byte [rbp+C_FLG], ~F_DUP3
         cmp byte [rbp+C_CW], WIN ; (and it starts with no fewer segments on their way
         jae .win                ; than any connection may start with,

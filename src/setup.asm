@@ -245,10 +245,34 @@
         rep movsb
 %ifndef WXOPEN
         xor eax, eax            ; Behind it, zero: the rest of that page, which can be
-        mov cx, TXLOCK + 48 - TRAMP - TRAMPLEN ; executed and is whatever the loader left
+        mov cx, LOWZ - TRAMP - TRAMPLEN ; executed and is whatever the loader left
         rep stosb               ; there (boot.asm reads the image through it: its last
                                 ; piece, site and all), and on to what is shared down
                                 ; there, which starts as zero
+%endif
+%if NAPQ                        ; The table of interrupt handlers (NAPIDT): 32 times "none",
+%ifndef WXOPEN
+        and byte [abs PT0 + (NAPIDT >> 12) * 8], ~2 ; and `napirq` for the timer's: in a page
+%endif
+        push rdi                ; that is not written from here on (its entry says so before
+        xor eax, eax            ; the page is first touched: no processor has seen it as one
+        mov edi, NAPIDT         ; to write; and the other processors' tables are copies of
+        mov cl, 64              ; this one). Its handler's gate: the address, our code
+        rep stosq               ; segment, "present, an interrupt gate".
+        mov rax, (0x100000 + DELTA + (napirq - mb)) & 0xFFFF | 8 << 16 | 0x8E << 40 | ((0x100000 + DELTA + (napirq - mb)) >> 16) << 48
+        stosq
+%ifdef WXOPEN                   ; (tools/wxtest.sh's control for 13: an invalid instruction has
+%if WXTEST = 13                 ; a handler, `poll`)
+        mov rax, (0x100000 + DELTA + (poll - mb)) & 0xFFFF | 8 << 16 | 0x8E << 40 | ((0x100000 + DELTA + (poll - mb)) >> 16) << 48
+        mov [abs NAPIDT + 6 * 16], rax
+%endif
+%endif
+        xor eax, eax
+        stosq
+        pop rdi
+        dec eax                 ; And nothing else interrupts: what the BIOS left running
+        out 0x21, al            ; (its timer, 18 times a second) comes through the two old
+        out 0xA1, al            ; interrupt controllers, which are told to pass nothing on.
 %endif
         mov rax, cr0            ; From here on, what the page tables say is not written is
         bts eax, 16             ; not written by us either (those were the last such
@@ -256,16 +280,16 @@
 %ifdef WXOPEN                   ; (tools/wxtest.sh's control: what the loader left stays)
         mov edi, TXLOCK
         xor eax, eax
-        mov cl, 6
+        mov cl, (LOWZ - TXLOCK) / 8
         rep stosq
 %endif
 %ifndef OURIP
         call clock              ; (no address yet: it is time to ask for one, `dhask`)
-        mov [rdi+DHT-TXLOCK-48], eax
+        mov [rdi+DHT-LOWZ], eax
 %endif
         mov ebp, [DESC+D_LOW]   ; (what is ours lies D_LOW higher in RAM than the page tables
         lea eax, [rbp+APMEM-0x8000] ; show it: what they and `tramp` are told)
-        mov [rdi+APCR3-TXLOCK-48], eax
+        mov [rdi+APCR3-LOWZ], eax
         mov ebx, 1
 .cpu:   mov r8d, ebx
         shl r8d, 15
@@ -340,7 +364,7 @@
         mov ecx, [DESC+D_SITE_LEN] ; back from there, and the machine would go on.
         mov al, 0xC3
         repne scasb
-        jne poll
+        jne napon
         dec edi
         call rdi
 %elif WXTEST = 9                ; the same for the last such byte: of a long site, where it
@@ -351,7 +375,7 @@
         std
         repne scasb
         cld
-        jne poll
+        jne napon
         inc edi
         call rdi
 %elif WXTEST = 10               ; what lies right behind the code executed (`codend`: in these
@@ -365,20 +389,20 @@
         mov ecx, 4096 - TRAMPLEN ; goes on
         xor eax, eax
         repe scasb
-        jne poll
+        jne napon
         ud2
 %elif WXTEST = 5
         mov eax, RXB            ; a packet buffer executed
         mov byte [rax], 0xC3
         call rax
 %elif WXTEST = 6                ; a fault, with a handler for it named where the frame in hand
-        WXGATE poll             ; lies (as a client's packet could name one)
+        WXGATE napon            ; lies (as a client's packet could name one)
 %endif
 %ifdef WXPAD                    ; (make WXPAD=1: 64 bytes more of code, for an image of
         times 64 nop            ; tools/wxtest.sh that would otherwise lie at 1 MiB exactly,
 %endif                          ; with nothing in front of it to look at)
 %endif
-        jmp poll
+        jmp napon
 .wait:  mov [rsi], ebx
         call clock              ; (22 ticks: 10.7 ms)
         mov ecx, eax

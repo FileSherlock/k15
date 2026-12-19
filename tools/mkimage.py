@@ -51,7 +51,7 @@ import sys
 
 DVER = 1
 MONLINE = b"k15 " + b"0" * 128 + b"\n"  # what port 80's answer ends with for a system that writes the machine's
-                                        # numbers there (k15-arm's MON=1: its os.s, MONPAD digits; pack.py: MON)
+                                        # numbers there (MON=1: os.asm, MONV; k15-arm's os.s, MONPAD digits; pack.py: MON)
 SYSID = struct.Struct("<4sBBBBII")      # magic, version, VFLAGS, ETAG_AT, ETAG_LEN, two words (X86.sid, Arm.sid)
 F_OURIP, F_OURIP6, F_HZ, F_VIRT, F_CRYPTO, F_TSO, F_TEST, F_DEBUG = (1 << i for i in range(8))
 
@@ -92,14 +92,15 @@ class X86:
     LOWMAX = 768 << 20                  # an image ends below 2 MiB + LOWMAX (IMGW's room)
     ETAG = 33, 18                       # where pack.py puts a 304's ETag, its length
     PLAIN = {"x86": ""}                 # what a system to ship says behind its name (variant)
+    F_MON = 4                           # VFLAGS: the variant that writes the machine's numbers (os.asm: MON)
 
     @classmethod
-    def sid(cls, size, etag, load, lowmax):
+    def sid(cls, size, etag, load, lowmax, flags):
         """What SYSID's two words say: where the offsets of the image's own part count from
         (`base`: DESC), and what memory() needs."""
         if size > 0x10000 or (etag, lowmax) != (cls.ETAG, cls.LOWMAX) or not 0x100000 <= load < 0x101000:
             die("the system is not one this tool knows (its length, its ETag place, its room, or where it is loaded)")
-        return dict(base=size, load=load)
+        return dict(base=size, load=load, mon=flags & cls.F_MON)
 
     @staticmethod
     def variant(flags):
@@ -129,7 +130,7 @@ class Arm:
     MIN_TABLES = MB2                    # card's and the page tables', and the table space (2 MiB at least)
 
     @staticmethod
-    def sid(size, etag, desc_ro, ramsz):
+    def sid(size, etag, desc_ro, ramsz, flags):
         desc_ro, more = desc_ro & 0xFFFF, desc_ro >> 16         # (os.s: VMORE; bit 0: MON)
         if size % 8 or more > 1:
             die("that is no k15-arm system this tool knows (its length, or what else it says it is)")
@@ -173,7 +174,7 @@ def sysid(system):
         die("that is no k15 system (no SYSID at its end)")
     if ver != DVER:
         die("the system's descriptor is version %d, this tool's %d: a mkimage.py of the same commit" % (ver, DVER))
-    return dict(m=m, flags=flags, etag_at=etag_at, etag_len=etag_len, **m.sid(len(system), (etag_at, etag_len), a, b))
+    return dict(m=m, flags=flags, etag_at=etag_at, etag_len=etag_len, **m.sid(len(system), (etag_at, etag_len), a, b, flags))
 
 
 def variant(sid):

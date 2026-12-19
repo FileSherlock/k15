@@ -62,11 +62,17 @@ when needed:
   there and a case in `tools/verifytest.py`.
 
 ## Where it stands
-- The system is 15,360 bytes. It asks for its address by DHCP; made with one (`IP=`,
-  `-i`) it has no DHCP client and is 14,878. With an IPv6 address as well (`IP6=`, `-6`:
-  it has to be told one) it is 16,000. An image adds the descriptor and the key (112),
-  the chain (229 generated) and the site. (Between 61 and 71 of those bytes are padding
+- The system is 15,530 bytes. It asks for its address by DHCP; made with one (`IP=`,
+  `-i`) it has no DHCP client and is 15,048. With an IPv6 address as well (`IP6=`, `-6`:
+  it has to be told one) it is 16,170. An image adds the descriptor and the key (112),
+  the chain (229 generated) and the site. (Between 63 and 73 of those bytes are padding
   in front of the hot routines, which goes by what lies before them: `HOT`.)
+- A processor that has found nothing to do for a millisecond or two rests: it halts
+  until its APIC's timer interrupts it, 267 us later (170 bytes; `make NAPQ=0`: the
+  system without, as it was). Seen in QEMU with KVM only: on no host yet.
+- `make MON=1` is a variant (`-mon`, 128 to 160 bytes; `make systems` makes none) that
+  writes what the machine is doing over the end of port 80's answer, as k15-arm's does:
+  its `tools/mon.py` reads both.
 - Four systems (`make systems`: `x86-{dhcp,fixed}[-v6].bin`, `boot.bin`, `efi.bin`,
   `SHA256SUMS`), the same bytes for every site, certificate, key and address; an image
   is one of them and `tools/mkimage.py`'s part (descriptor, key, EECERT, site), and
@@ -115,7 +121,11 @@ secrecy against a network attacker, and no packet makes the server leak its key:
 - of a segment nothing is used unless it is where its connection is (its sequence
   number) and its ack is one the client can have sent; a RST ends a connection at one
   number, the one our acks have said
-- a fault is the machine's end on every processor: each has an empty interrupt table
+- a fault is the machine's end on every processor: none has a handler. A processor's
+  interrupt table is empty until it enters its polling loop, and then has one entry, for
+  the timer that ends its nap (number 32; the 32 in front of it are zeros), in a page
+  that is not written. Interrupts are on for one instruction, the nap's `hlt`; any
+  other than that timer's would have no handler either
 - a connection's key seals 2^24 records (and takes at most 2^32 - 2 from the client),
   then the connection is closed
 - nothing of a request is reflected in an answer
@@ -145,7 +155,9 @@ Don't change the source or a test script while a suite runs.
   minutes: a machine that is made up; what a host does is not seen there).
 - After touching `tools/gen.py`, `tools/pack.py`, `tools/made.py`, `tools/mkimage.py` or
   the Makefile: `tools/repro.sh` (half a minute).
-- After anything else: `tools/suite.sh` (87 runs, twenty minutes). Also with `SMP=1`
+- After touching the nap (`napon`, `poll.idle`, `napirq`, the table at `NAPIDT`):
+  `tools/naptest.sh` (20 seconds; needs KVM), the same with `EFI=1`, and `tools/wxtest.sh`.
+- After anything else: `tools/suite.sh` (89 runs, twenty minutes). Also with `SMP=1`
   after touching what processors share or how the machine starts.
 - After touching boot or the polling loops: `measure.sh` with `DEBUG=1` and `LIFE=`
   images too (`DEBUG=1` fails at port 80's page: its page is the counters).

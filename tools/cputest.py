@@ -3,7 +3,10 @@
 
 Frames go to a power of two of the processors (`drain`), up to four. One that gets none
 (the third of three; the fifth and on) must be at rest: halted, not going round the
-polling loop, where its turn at the SYNs of late would be at another processor's.
+polling loop, where its turn at the SYNs of late would be at another processor's. One
+that takes frames is halted too when QEMU is asked, if it has nothing to do (its nap:
+src/poll.asm), but with interrupts on, for its timer to end that: at rest is halted with
+interrupts off, which nothing ends.
 
     SMP=3 MON=/tmp/k15mon unshare -Urn ./tap.sh python3 tools/cputest.py     (the suite's `cpus3`)
 
@@ -30,7 +33,8 @@ def until_prompt():
 until_prompt()
 s.sendall(b"info registers -a\n")
 text = until_prompt()
-halted = sorted(int(cpu) for cpu, hlt in re.findall(r"CPU#(\d+)\r?\n.*?HLT=(\d)", text, re.S) if hlt == "1")
+halted = sorted(int(cpu) for cpu, fl, hlt in re.findall(r"CPU#(\d+)\r?\n.*?RFL=([0-9a-f]+).*?HLT=(\d)", text, re.S)
+                if hlt == "1" and not int(fl, 16) & 0x200)
 seen = len(re.findall(r"CPU#\d+", text))
 takers = 1
 while takers * 2 <= min(n, 4):

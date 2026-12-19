@@ -82,16 +82,16 @@ docs/server.md. Everything it makes is readable by its owner only (umask 077).
 ## Size
 
 `python3 tools/sizes.py build/sys/system.lst` prints bytes per routine. The system is
-14,878 bytes with a fixed address, 15,360 with DHCP and 16,000 with IPv6 (15,518 with
+15,048 bytes with a fixed address, 15,530 with DHCP and 16,170 with IPv6 (15,688 with
 both); an image adds 112 bytes of descriptor and key, the chain (229 bytes for a
 generated certificate) and the site. What reading the image's part from the descriptor
 costs, against the build that assembled it in (`7e2a324`): 288 bytes an image with DHCP
 (192 of code and constants, the descriptor's 80, SYSID's 16), the same with a fixed
 address, 272 with IPv6 (176 of code and constants).
 
-| Part (of 14,878) | Bytes |
+| Part (of 15,048) | Bytes |
 |---|---|
-| boot, clock calibration, page tables, driver, other processors | 2,830 |
+| boot, clock calibration, page tables, driver, other processors, the nap | 3,000 |
 | network, with the timers | 4,340 |
 | requests and the forms of a file | 760 |
 | TLS handshake and key schedule | 1,650 |
@@ -100,7 +100,7 @@ address, 272 with IPv6 (176 of code and constants).
 | cipher | 1,000 |
 | SYSID | 16 |
 
-This includes the `HOT` padding (docs/internals.md): 71 bytes with a fixed address, 61
+This includes the `HOT` padding (docs/internals.md): 73 bytes with a fixed address, 63
 with DHCP (and with IPv6 the same). It goes by what lies in front of the hot routines
 (see `tools/jcc.py`), once for each system.
 
@@ -114,7 +114,14 @@ subtract, squaring and one-limb multiply 352; the ladder's swap in 16-byte regis
 four Montgomery rounds for P-256 written out, by shifts, 141; a table lookup in one
 pass 32; HMAC's pads eight bytes at a time 21; making only code executable 0; one
 system for every site (the descriptor, our memory at 2 MiB whatever the image's length,
-the site read through a window of its own) 192 and 96 of descriptor and SYSID.
+the site read through a window of its own) 192 and 96 of descriptor and SYSID; a
+processor that rests when it has nothing to do 170 (the APIC's timer set up on each
+processor 34, the table of handlers made and the old interrupt controllers silenced 44,
+the table's place and length 10, the nap and when 49, its handler 12, the count of turns
+without a frame put back 12, a `lidt` 7, 2 of padding; `make NAPQ=0` has none of it
+and is the system as it was, byte for byte but the one in SYSID that says "an option").
+`make MON=1` is 160 more with DHCP, 128 with a fixed address (four counts, and the
+numbers written in hex; the difference is where things come to be aligned).
 
 ## Reproducible builds
 
@@ -156,7 +163,7 @@ found through a hash table of paths.
 
 ## Test suite
 
-`tools/suite.sh [JOBS] [name...]` runs everything below (87 runs, twenty minutes; logs
+`tools/suite.sh [JOBS] [name...]` runs everything below (89 runs, twenty minutes; logs
 in `$LOGS`, named on its last line). `SMP=1` or `SMP=4` in front for other than 2
 processors. One failed connection is a FAIL. On a loaded host `raw1m_20k` can time out
 a few hundred of a million connections: rerun it alone before believing it.
@@ -226,6 +233,23 @@ Host, requests in pieces or over 4 KB, half-closes, clients that disappear.
 - `WIN=n`: initial congestion window (10). `NOTSO=1`: one segment per frame.
 - `BIGSH=n`: 2^n TSO buffers per processor (3); 0 or 1 tests waiting for the device.
 - `RACE=n`: stalls what two processors do to each other (`tools/racetest.sh`).
+- `NAPQ=0`: no processor ever rests (to measure against, and what `DEBUG=2` implies:
+  its measure is the turns of the loop). `NAPQ=n`: none rests while n connections or
+  more wait for an ack (32).
+- `MON=1`: the variant `-mon` (with `P80=redirect`, which it implies): port 80's answer
+  ends with the line `k15 ` and 128 hex digits, the last 88 of them eleven numbers of 32
+  bits as they are when asked: processors that take frames, seconds since the cycle
+  counter began, two zeros (where k15-arm has a Pi's temperature and throttling), each
+  of four processors' naps (in k15-arm's naps of 38 us: 7 for each of ours, so some
+  26,000 a second mean idle), TLS handshakes, requests answered, frames lost to a full
+  ring. `python3 ../k15-arm/tools/mon.py HOST[:PORT] [SECONDS]` prints them and their
+  rates. A processor that does not nap because frames keep coming reads as busy, which
+  it is. `tools/mkimage.py` refuses an image without that line for such a system (and
+  `shipped` such a system); `measure.sh` reads the numbers of a `MON=1` image
+  (`MON=1 B=build-mon ./measure.sh`, the suite's `mon_measure`). Not with `DEBUG`.
+  (`MON=path` in front of `tap.sh` is something else: QEMU's monitor.)
+- `tools/naptest.sh` (the suite's `nap`; `EFI=1`, `SMP=n`): QEMU's processor time with
+  nobody asking, by the host, for the image and for one made with `NAPQ=0`. Needs KVM.
 - `CAP=n`: at most n slots per connection table. `IDLE=n`: a connection quiet for more
   than n × 64 s may be replaced (64). `TSHARE=n`: the TLS table gets 1/2^n of memory.
 - `DEBUG=n`, `DHMAX=n`: see Debugging.

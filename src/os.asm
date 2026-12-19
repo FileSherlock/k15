@@ -48,8 +48,14 @@
 %use smartalign                 ; (`align` fills with as few instructions as it takes)
 ; VFLAGS (SYSID, at the end): which variant this is, and what else it was made with (said
 ; before the options below get their defaults). Bit 0: an IPv4 address of its own (OURIP;
-; else DHCP), 1: an IPv6 address (OURIP6), 5: TSO, 6: options of a test, 7: DEBUG.
+; else DHCP), 1: an IPv6 address (OURIP6), 2: MON, 5: TSO, 6: options of a test, 7: DEBUG.
 %assign VFLAGS 0
+%ifdef MON
+%assign VFLAGS VFLAGS | 4
+%ifdef DEBUG
+%error "MON and DEBUG both write over the end of what port 80 says: one of them"
+%endif
+%endif
 %ifdef OURIP
 %assign VFLAGS VFLAGS | 1
 %endif
@@ -59,7 +65,7 @@
 %ifndef NOTSO
 %assign VFLAGS VFLAGS | 32
 %endif
-%if %isdef(CAP) || %isdef(IDLE) || %isdef(TSHARE) || %isdef(LIFE) || %isdef(DHMAX) || %isdef(WIN) || %isdef(WXTEST) || %isdef(ISNTOP) || %isdef(KEYLIFE) || %isdef(STLIFE) || %isdef(BIGSH) || %isdef(RACE) || %isdef(WXPAD)
+%if %isdef(CAP) || %isdef(IDLE) || %isdef(TSHARE) || %isdef(LIFE) || %isdef(DHMAX) || %isdef(WIN) || %isdef(WXTEST) || %isdef(ISNTOP) || %isdef(KEYLIFE) || %isdef(STLIFE) || %isdef(BIGSH) || %isdef(RACE) || %isdef(WXPAD) || %isdef(NAPQ)
 %assign VFLAGS VFLAGS | 64
 %endif
 %ifdef DEBUG
@@ -140,6 +146,62 @@ DHA     equ 0x9F28          ;   byte; 0: nothing is being asked), the number of 
                             ;   it is asking (4 of 8 bytes), and the address it is asking
                             ;   for (0: any): see `dhcp`
 APCR3   equ 0x9F08          ; where the others' page tables are in RAM, less 0x8000 (`tramp`)
+; make MON=1 (the variant -mon; other systems have nothing of it): what port 80 shows of
+; the machine, MONW dwords, which `respond` writes as they are then, eight hex digits
+; each, over the end of its answer: into the line of zeros that tools/pack.py leaves there
+; (MON=1; tools/mkimage.py sees that an image for such a system has it). As k15-arm's (its
+; os.s: MONV), so that its tools/mon.py reads both: processors that take frames, seconds
+; since the cycle counter began, two zeros (a Pi's temperature and throttling), each
+; processor's naps in k15-arm's (NAPU a nap), TLS handshakes, requests answered, frames
+; lost to a full ring. `mcount n` is one more of number n (v more), on whichever processor.
+; No packet has a part in them but by being counted.
+MONV    equ 0x9F30
+M_UP    equ 1
+M_NAP   equ 4
+M_HS    equ 8
+M_REQ   equ 9
+M_LOST  equ 10
+MONW    equ 11
+%ifdef MON
+LOWZ    equ MONV + 4 * MONW + 4 ; (what is shared down there ends here: `setup` zeroes up to it)
+%else
+LOWZ    equ TXLOCK + 48
+%endif
+%macro mcount 1-2 1
+%ifdef MON
+        lock add dword [abs MONV + 4 * %1], %2
+%endif
+%endmacro
+; A processor with nothing to do rests (`poll`, where it says when): it halts until its
+; local APIC's timer interrupts it, NAPT later. That is the one interrupt there is, and the
+; one place it can come: at the `hlt`. Its handler (`napirq`) is the one entry of the table
+; at NAPIDT, number 32, the first that is not a fault's: the 32 in front of it are zeros,
+; "no handler", so a fault can be delivered as little as with a table of length nothing
+; (see `GDT`), and the table's page is not written once it is made (`setup`).
+; NAPT: in the timer's units, which are 1 ns where the APIC is KVM's or QEMU's (what a
+; virtio card comes with); 7 times 5/64 of a tick, k15-arm's nap. It has to be longer than
+; a host goes on looking before it lets a halted processor go (KVM: halt_poll_ns, 200 us
+; unless the host says otherwise): a shorter nap is one the host spins through.
+; (make NAPQ=0: never, to measure against. It is the system as it was before.)
+%ifdef DEBUG
+%if DEBUG == 2
+%ifndef NAPQ
+%define NAPQ 0              ; (DEBUG=2 says how busy a processor is by the turns it makes: none ends in a nap)
+%endif
+%endif
+%endif
+%ifndef NAPQ
+%define NAPQ 32             ; not while so many connections wait for an ack (`tqrun`: one a turn)
+%endif
+NAPU    equ 7               ; a nap is so many of k15-arm's (what MON=1 counts them as)
+NAPT    equ NAPU * 38147
+NAPIDT  equ 0xA000          ; the table of interrupt handlers (a page of its own: not written)
+APIC    equ (DEVG << 30) + (10 << 21) ; the local APIC (`setup` maps it there), and of it:
+A_EOI   equ 0x0B0           ;   "the interrupt has been handled",
+A_SVR   equ 0x0F0           ;   bit 8: the APIC is on (a processor that is started up has it off),
+A_TIMER equ 0x320           ;   the timer's interrupt: its number, once for each count,
+A_COUNT equ 0x380           ;   the count, which starts it,
+A_DIV   equ 0x3E0           ;   and what the count's units are divided by (0xB: 1)
 %ifndef HOST
 APMEM   equ 0x900000        ; for each other processor 32 KiB: four page tables, its page 0,
 APBSS   equ 0xA00000        ; and 2 MiB: its BSS
@@ -237,6 +299,7 @@ RLAST   equ NV + 208        ; what the processor's random number generator said 
 SITEV   equ NV + 216        ; where the site is read (in IMGW: boot, from the descriptor),
 ATV     equ NV + 220        ;   its table of responses (pack.py: SITE + AT_OFF),
 HSSZ    equ NV + 224        ;   and how long a handshake buffer is (1 << D_HS_SHIFT)
+NAPC    equ NV + 228        ; turns of `poll` that found nothing to do since the last frame
 BIGQ    equ BSS + 0x0F100   ;   and for each of its buffers a count of frames queued (TXCNT)
                             ;   that is past the one it last held (qwords)
 HKS     equ BSS + 0x0F400   ; the eleven round keys of `prf`, made at boot
@@ -704,6 +767,10 @@ GDT:    dq 0                    ; (both marked as accessed: a processor that loa
         dq 0x0000930000000000   ; 16: data             table is in the image: not written)
 GDTR:   dw 23
         dd GDT
+%if NAPQ
+NAPIDTR: dw 32 * 16 + 15        ; (see NAPIDT: 33 entries, and where they are)
+        dq NAPIDT
+%endif
 H_AE:   db "*accept-encoding:"   ; header names as `seek` sees them, the line end in front
 H_INM:  db "*if-none-match:"
 T_BR:   db "br"
@@ -732,7 +799,7 @@ D2      equ EDC + 96
 ; SYSID: the system's last 16 bytes, for tools/mkimage.py (nothing here reads them): which
 ; system this is, so that it makes an image only of what it knows, and with what this
 ; variant needs (an IPv4 address, or none: DHCP; an IPv6 address, or none). VFLAGS (at the
-; top of this file): bit 0 OURIP, 1 OURIP6, 5 TSO, 6 a test's options, 7 DEBUG.
+; top of this file): bit 0 OURIP, 1 OURIP6, 2 MON, 5 TSO, 6 a test's options, 7 DEBUG.
 SYSID:  db "k15x", DVER, VFLAGS, ETAG_AT, ETAG_LEN
         dd mb, LOWMAX           ; (where the system is loaded; how far beyond 2 MiB an image may end)
 ; The system ends here, and the image's own part begins: the descriptor (D_..., above), the

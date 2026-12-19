@@ -22,6 +22,9 @@
 # code. A processor whose table of handlers is at address 0 (the one a BIOS leaves, and
 # the one a processor is started up with) goes on from where the gate says; one that was
 # told it has none (`start`, `apstart`) can't.
+# A processor that rests has a table after all, for the one interrupt that ends its nap
+# (src/poll.asm): no fault has a handler in it (13), and it is not written (14). The
+# controls: a table left to be written, with a handler for that fault in it.
 # And one thing that is no fault of ours but must end the same way (8): a processor whose
 # random number generator says the same every time (`rand`). Such a machine never serves.
 #   tools/wxtest.sh          (SMP=n for other machines than 2 processors; PORT=n for other
@@ -35,7 +38,8 @@ WHAT=("none of it" "writing to the code" "running the stack" "writing to the sit
   "a fault where the frame in hand names a handler" "the same on another processor"
   "a random number generator that says the same twice" "running the end of a long site"
   "running what lies right behind the code" "running what lay in front of the code"
-  "something left in the page where the other processors start")
+  "something left in the page where the other processors start"
+  "a fault once the processor has the table with its timer's handler" "writing to that table")
 P0=${PORT:-8520}
 bad=0
 i=0
@@ -76,12 +80,12 @@ end() {    # N SITE NOTE: that run must be the machine's end
 }
 run 0 www ""
 [[ $served == yes ]] && echo "ok   an image that does ${WHAT[0]} serves" || { echo "FAIL the image that does ${WHAT[0]} does not serve ($ended)"; bad=1; }
-for n in 1 2 3 4 5 6 7 8 9 10 11 12; do
+for n in 1 2 3 4 5 6 7 8 9 10 11 12 13 14; do
   if [[ $n == 7 && ${SMP:-2} == 1 ]]; then echo "ok   (${WHAT[$n]}: this machine has no other)"; continue; fi
   end $n www ""
 done
 end 4 one " (a site of one small file, in the first page behind the code)"
-for c in "4 one" "10 one" "11 one" "12 www"; do
+for c in "4 one" "10 one" "11 one" "12 www" "13 www" "14 www"; do
   set -- $c
   if [[ $1 == 12 && ${EFI:-} == 1 ]]; then echo "ok   (no control for ${WHAT[12]}: started by OVMF, EFI=1, that page is empty as it comes)"; continue; fi
   run $1 $2 1

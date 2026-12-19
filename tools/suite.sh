@@ -92,6 +92,11 @@ T[race2]='unshare -Urn tools/racetest.sh 2'
 T[race3]='unshare -Urn tools/racetest.sh 3'
 # of three processors two take frames, and the third is at rest (tools/cputest.py asks QEMU)
 T[cpus3]='rm -f /tmp/k15mon.c3; SMP=3 MON=/tmp/k15mon.c3 unshare -Urn ./tap.sh python3 tools/cputest.py; rc=$?; rm -f /tmp/k15mon.c3; exit $rc'
+# a machine that nobody asks rests, by the host's word, and one made not to is seen not to
+# (tools/naptest.sh; not where there is no KVM); and the variant that says what it is doing
+# (MON=1) says it, and is otherwise the system the other runs test
+T[nap]='tools/naptest.sh'
+T[mon_measure]='MON=1 B=build-mon PORT=8633 ./measure.sh'
 # from outside: tlsfuzzer's conversations (tools/tlsfuzz.sh; not run where ext/ has not been
 # fetched), and real ClientHellos damaged at random (tools/hellofuzz.py)
 T[tlsfuzz]='IFTHERE=1 unshare -Urn tools/tlsfuzz.sh'
@@ -160,7 +165,7 @@ ORDER="measure measure_tcg measure_efi browsers tls tls_loss3 tls_mtu300_loss3 t
   real_mtu300_loss3 real_reorder hrr hrr_loss3 hrr_mtu300_loss3
   hrr_reorder real_hrr_loss3 redirect raw_redirect tls_isn31 tls_isn32 tls_isn31_loss3
   plain_isn32_loss3 real_isn31_loss3 real_isn32_reorder site_wrap31 site_wrap32 site_wrap31_loss3
-  site_wrap32_loss3 site_keylife site_gone race1 race2 race3 cpus3 tlsfuzz hellofuzz rawframes ack dhcp dhcp_smp4 dhcp_dnsmasq
+  site_wrap32_loss3 site_keylife site_gone race1 race2 race3 cpus3 nap mon_measure tlsfuzz hellofuzz rawframes ack dhcp dhcp_smp4 dhcp_dnsmasq
   static_measure static_tls_loss3 static_plain v6 tls6 tls6_loss3 tls6_mtu1280_loss3 tls6_reorder plain6 plain6_loss3
   real6_loss3 real6_reorder hrr6_loss3 small6 site6 site6_reorder v6_tls4_loss3 k15 host wx site site_efi site_tap site_loss3 site_mtu600_loss3
   site_reorder
@@ -177,6 +182,7 @@ make -s B=build-static IP=10.0.2.15 >/dev/null || { echo "BUILD FAILED (static)"
 make -s B=build-v6 IP6=fd00:15::15 >/dev/null && make -s B=build-real6 CERT=cert-real IP6=fd00:15::15 >/dev/null &&
   make -s B=build-small6 CAP=1024 IP6=fd00:15::15 >/dev/null || { echo "BUILD FAILED (IPv6)"; exit 1; }
 env $REDIR make -s >/dev/null || { echo "BUILD FAILED (redirect)"; exit 1; }
+make -s B=build-mon MON=1 >/dev/null && make -s B=build-nonap NAPQ=0 >/dev/null || { echo "BUILD FAILED (mon, nonap)"; exit 1; }
 make -s B=build-isn31 ISNTOP=0x7FF00000 >/dev/null && make -s B=build-isn32 ISNTOP=0xFFF00000 >/dev/null || { echo "BUILD FAILED (isn)"; exit 1; }
 make -s B=build-real-isn31 CERT=cert-real ISNTOP=0x7FF00000 >/dev/null && make -s B=build-real-isn32 CERT=cert-real ISNTOP=0xFFF00000 >/dev/null || { echo "BUILD FAILED (real isn)"; exit 1; }
 for w in "wrap31 0x7FFF8000 17" "wrap32 0xFFFF8000 17" "wrapl31 0x7FF00000 12" "wrapl32 0xFFF00000 12"; do
@@ -195,13 +201,13 @@ done
 verdict() {  # name, exit code -> one line
   local n=$1 rc=$2 f=$LOGS/$1.log v=FAIL note=
   case $n in
-    measure*|real_measure|static_measure|redirect) grep -q '^PASS' "$f" && v=ok; note=$(grep -m1 -E '^(PASS|FAIL)' "$f");;
+    measure*|real_measure|static_measure|mon_measure|redirect) grep -q '^PASS' "$f" && v=ok; note=$(grep -m1 -E '^(PASS|FAIL)' "$f");;
     browsers) [[ $rc == 0 ]] && grep -q 'refused OK' "$f" && v=ok; note=$(tr '\n' ';' <"$f" | tail -c 120);;
     raw*|twice*) [[ $rc == 0 ]] && ! grep -q -E ' [1-9][0-9]* (reset|timed out)' "$f" && v=ok
        note=$(grep '^RAW total' "$f" | tail -1 | cut -c1-80)
        note="$note; $(grep -o '[0-9]* reset, [0-9]* timed out' "$f" | tr '\n' ';')";;
-    churn*|idle|race*|cpus3|tlsfuzz|hellofuzz|rawframes|ack|dhcp*|v6) [[ $rc == 0 ]] && v=ok; note=$(tail -1 "$f" | cut -c1-110);;
-    wx) [[ $rc == 0 ]] && v=ok; note="$(grep -c '^ok' "$f") of 18 ok; $(grep -m1 '^FAIL' "$f")";;
+    churn*|idle|race*|cpus3|nap|tlsfuzz|hellofuzz|rawframes|ack|dhcp*|v6) [[ $rc == 0 ]] && v=ok; note=$(tail -1 "$f" | cut -c1-110);;
+    wx) [[ $rc == 0 ]] && v=ok; note="$(grep -c '^ok' "$f") of 22 ok; $(grep -m1 '^FAIL' "$f")";;
     bneck) [[ $rc == 0 ]] && v=ok; note="$(grep -c '^ok' "$f") of 4 ok; $(grep -m1 '^FAIL' "$f" | cut -c1-80)";;
     rtt) [[ $rc == 0 ]] && v=ok; note=$(tr '\n' ';' <"$f" | cut -c1-150);;
     repro) [[ $rc == 0 ]] && v=ok; note="$(grep -c '^ok' "$f") of 6 ok; $(grep -m1 '^FAIL' "$f" | cut -c1-90)";;

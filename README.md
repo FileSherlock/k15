@@ -27,7 +27,7 @@ GitHub workflow that does this on every push and checks the certificate daily.
 
 ## What you get
 
-- **Small.** The system is 15,360 bytes (14,878 with a fixed address, 16,000 with
+- **Small.** The system is 15,530 bytes (15,048 with a fixed address, 16,170 with
   IPv6). The image is that, 341 bytes of descriptor, key and certificate (a generated
   one; a real chain is some 2 KB more), and your files, each stored as the response it
   is sent as, with gzip and brotli versions where they are smaller.

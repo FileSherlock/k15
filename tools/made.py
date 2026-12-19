@@ -79,7 +79,7 @@ system: {mkimage.variant(sid)}, {len(system)} bytes, sha256 {hashlib.sha256(syst
 defines: {" ".join(defines)}
 descriptor: {" ".join(f"{n}={mkimage.show(n, d[n])}" for n in sid["m"].NAMES)}
 chain: {hashlib.sha256(gen).hexdigest()}
-site: NAME={open(f"{out}/name").read().strip()} P80={os.environ.get("P80", "page")} HSTS={os.environ.get("HSTS", "")} CACHE={os.environ.get("CACHE", "600")} COMPRESS={os.environ.get("COMPRESS", "1")} HEADERS={os.environ.get("HEADERS", "")}
+site: NAME={open(f"{out}/name").read().strip()} P80={os.environ.get("P80", "page")} HSTS={os.environ.get("HSTS", "")} CACHE={os.environ.get("CACHE", "600")} COMPRESS={os.environ.get("COMPRESS", "1")} HEADERS={os.environ.get("HEADERS", "")}{" MON=1" if os.environ.get("MON") == "1" else ""}
 packed with: Python {sys.version.split()[0]}, zlib {zlib.ZLIB_RUNTIME_VERSION}, brotli: {brotli()}
 key: {"none (an image for comparing: it cannot sign)" if keyless else "its 32 bytes"} at {at}
 without its key, sha256 of

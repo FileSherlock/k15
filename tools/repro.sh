@@ -119,6 +119,13 @@ check "  and an image that ends beyond 2 MiB says so (LOW), and the others do no
 check "  and tools/mkimage.py makes none of a system for other addresses (a DHCP system and an address; no IPv6 address)" \
   "$(! python3 tools/mkimage.py systems/x86-dhcp.bin "$T/i1" "$T/x" -4 10.0.2.15 2>/dev/null && ! python3 tools/mkimage.py "$v6" "$T/i1" "$T/x" 2>/dev/null &&
      ! python3 tools/mkimage.py verify systems/x86-fixed-v6.bin "$T/i1/os.bin" 2>/dev/null && echo ok)"
+# The variant that writes the machine's numbers over the end of port 80's answer (MON=1)
+make -s B="$T/m" CERT="$T/cert" SITE="$T/site" NAME=k15repro.test MON=1 >/dev/null || { echo "FAIL the build with MON=1"; exit 1; }
+python3 tools/verifytest.py "$T/m/sys/system.bin" "$T/m/os.bin" > "$T/verifymon.out"
+check "a system made with MON=1 says so (x86-dhcp-mon: none to ship as x86-dhcp), and its image is refused without the line for the numbers (verifytest.py: $(grep -c refused "$T/verifymon.out") ways; mkimage.py with a site packed without MON)" \
+  "$(tail -1 "$T/verifymon.out" | grep -q '^all ok' && [[ $(grep -c 'refused: port 80.s answer \(without\|shorter\)' "$T/verifymon.out") == 2 ]] &&
+     grep -q '^system: x86-dhcp-mon,' "$T/m/made" && ! python3 tools/mkimage.py shipped x86-dhcp "$T/m/sys/system.bin" 2>/dev/null &&
+     ! python3 tools/mkimage.py "$T/m/sys/system.bin" "$T/i1" "$T/x" 2>/dev/null && echo ok)"
 # The system from what OUT/made says
 got=$(system "$T/one/made" "$T/four")
 check "the system, made again from OUT/made alone, is the same bytes" "$([[ -n $got && $got == $(madesys "$T/one/made") ]] && echo ok)"

@@ -19,7 +19,12 @@ IP6 ?=
 # alone (the descriptor); for a system alone (make system), FIXIP=1 and V6=1.
 FIXIP ?= $(if $(IP),1,0)
 V6 ?= $(if $(IP6),1,0)
-VARDEF := $(if $(filter 1,$(FIXIP)),-DOURIP,) $(if $(filter 1,$(V6)),-DOURIP6,)
+# MON=1: the variant that says what the machine is doing (-mon): processors, seconds up, each
+# processor's naps, handshakes, requests, frames lost, in hex at the end of what port 80 says to
+# everyone, which is then where to go instead (P80=redirect) and a line for them (tools/pack.py);
+# k15-arm's tools/mon.py reads it. `make systems` makes no such system.
+MON ?=
+VARDEF := $(if $(filter 1,$(FIXIP)),-DOURIP,) $(if $(filter 1,$(V6)),-DOURIP6,) $(if $(filter 1,$(MON)),-DMON,)
 # CAP=n (tests): no more than n slots in each connection table, however much memory there is.
 # IDLE=n (tests): how long a connection must have been quiet to be replaced when there is no room
 # TSHARE=n: the table of TLS connections gets 1/2^n of the memory (default 3: an eighth), the
@@ -39,22 +44,23 @@ DEBUGDEF := $(if $(DEBUG),-DDEBUG=$(DEBUG),) $(if $(LIFE),-DLIFE=$(LIFE),) $(if 
 # HSTS=seconds, CACHE=seconds, HEADERS='Name: value': headers for every file (tools/pack.py)
 # COMPRESS=0: no file is also packed compressed
 SITE ?= www
-P80 ?= page
+P80 ?= $(if $(filter 1,$(MON)),redirect,page)
 HSTS ?=
 CACHE ?= 600
 HEADERS ?=
 COMPRESS ?= 1
 # (they reach tools/pack.py and tools/made.py by way of the environment, as they are: a
 # header's quotes are a header's, and no shell reads them)
-export P80 HSTS CACHE HEADERS COMPRESS
+export P80 HSTS CACHE HEADERS COMPRESS MON
 # WIN=n: so many segments of a response may be on their way to a client at once
 # NOTSO=1 (tests): a segment a frame, also where the card would cut frames into segments
 # BIGSH=n (tests): each processor has 2^n buffers for the frames the card cuts up (default 3)
 # RACE=n (tests): the timer stops in the middle of a connection it has in hand (tools/racetest.py)
+# NAPQ=0 (to measure against): no processor ever rests (src/poll.asm); NAPQ=n: not while n wait for an ack
 WIN ?=
-WINDEF := $(if $(WIN),-DWIN=$(WIN),) $(if $(WXTEST),-DWXTEST=$(WXTEST),) $(if $(WXOPEN),-DWXOPEN,) $(if $(WXPAD),-DWXPAD,) $(if $(ISNTOP),-DISNTOP=$(ISNTOP),) $(if $(ISNBITS),-DISNBITS=$(ISNBITS),) $(if $(KEYLIFE),-DKEYLIFE=$(KEYLIFE),) $(if $(STLIFE),-DSTLIFE=$(STLIFE),) $(if $(NOTSO),-DNOTSO,) $(if $(BIGSH),-DBIGSH=$(BIGSH),) $(if $(RACE),-DRACE=$(RACE),)
+WINDEF := $(if $(WIN),-DWIN=$(WIN),) $(if $(WXTEST),-DWXTEST=$(WXTEST),) $(if $(WXOPEN),-DWXOPEN,) $(if $(WXPAD),-DWXPAD,) $(if $(ISNTOP),-DISNTOP=$(ISNTOP),) $(if $(ISNBITS),-DISNBITS=$(ISNBITS),) $(if $(KEYLIFE),-DKEYLIFE=$(KEYLIFE),) $(if $(STLIFE),-DSTLIFE=$(STLIFE),) $(if $(NOTSO),-DNOTSO,) $(if $(BIGSH),-DBIGSH=$(BIGSH),) $(if $(RACE),-DRACE=$(RACE),) $(if $(NAPQ),-DNAPQ=$(NAPQ),)
 # (the options of a system: all of the above but the site's. `make systems` says none of them)
-OPTS := CAP IDLE TSHARE DEBUG LIFE DHMAX WIN WXTEST WXOPEN WXPAD ISNTOP ISNBITS KEYLIFE STLIFE NOTSO BIGSH RACE
+OPTS := CAP IDLE TSHARE DEBUG LIFE DHMAX WIN WXTEST WXOPEN WXPAD ISNTOP ISNBITS KEYLIFE STLIFE NOTSO BIGSH RACE NAPQ
 
 # the routines a handshake spends its time in: none of their jumps may lie on a 32-byte
 # boundary (tools/jcc.py; of `xdh` and `seal` the jumps inside loops)
@@ -119,7 +125,7 @@ SYSTEMS := x86-dhcp x86-dhcp-v6 x86-fixed x86-fixed-v6
 systems:
 	@set -e; for s in $(SYSTEMS); do \
 	  f=0; v=0; case $$s in *-fixed*) f=1;; esac; case $$s in *-v6) v=1;; esac; \
-	  $(MAKE) --no-print-directory B=build-sys/$$s FIXIP=$$f V6=$$v IP= IP6= $(OPTS:%=%=) system; \
+	  $(MAKE) --no-print-directory B=build-sys/$$s FIXIP=$$f V6=$$v IP= IP6= MON= $(OPTS:%=%=) system; \
 	  python3 tools/mkimage.py shipped $$s build-sys/$$s/sys/system.bin; \
 	  mkdir -p systems; cp build-sys/$$s/sys/system.bin systems/$$s.bin; done
 	@$(MAKE) --no-print-directory B=build-sys build-sys/boot.bin build-sys/efi.bin
@@ -175,7 +181,7 @@ $(GEN) &: tools/gen.py tools/ec.py $(ID) $(B)/names.conf
 # (names, sizes, times: file names are not for make to read).
 $(B)/site.conf: FORCE
 	@mkdir -p $(B)
-	@{ printf '%s\n' '$(SITE)' "$$P80" "$$HSTS" "$$CACHE" "$$HEADERS" "$$COMPRESS"; find $(SITE) -type f -printf '%p %s %T@\n' | sort; } > $@.$$$$; \
+	@{ printf '%s\n' '$(SITE)' "$$P80" "$$HSTS" "$$CACHE" "$$HEADERS" "$$COMPRESS" $(if $(filter 1,$(MON)),MON); find $(SITE) -type f -printf '%p %s %T@\n' | sort; } > $@.$$$$; \
 	 if cmp -s $@.$$$$ $@; then rm $@.$$$$; else mv $@.$$$$ $@; fi
 $(PACKED) &: tools/pack.py $(B)/site.conf $(GEN)
 	python3 tools/pack.py $(SITE) $(B)

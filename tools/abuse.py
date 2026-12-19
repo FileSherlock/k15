@@ -24,6 +24,7 @@ Uses Python's ssl with memory BIOs, so that raw bytes can be slipped into the TC
 between TLS records.
 """
 import os
+import re
 import socket
 import ssl
 import sys
@@ -498,6 +499,8 @@ def main():
         except OSError as e:
             buf = b"error %r" % e
         s.close()
+        if P80.endswith(b"k15 " + b"0" * 128 + b"\n"):  # (an image made with MON=1: the machine's numbers are there)
+            buf = re.sub(rb"k15 [0-9a-f]{128}\n", P80[-133:], buf)
         return buf == P80 * want
 
     good &= check("port 80: a request gets a response", plain([REQ], 1))

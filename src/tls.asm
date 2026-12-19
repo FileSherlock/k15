@@ -354,6 +354,7 @@ handshake:
         push 22
         pop rcx
         rep movsd
+        mcount M_HS
         and byte [rbp+C_FL2], 0xF0 ; (the window's shift stays)
         inc dword [rbp+C_ST]
         xchg eax, edi

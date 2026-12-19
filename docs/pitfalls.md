@@ -94,6 +94,25 @@ One or two lines each. Add to it when something costs an hour; delete what stops
   table belongs to another processor (`tidle`, with three processors).
 - A processor has an interrupt table unless given an empty one: ask QEMU (`info
   registers -a`) what each has.
+- A halted processor is not a resting host. KVM goes on looking for up to 200 us
+  (`halt_poll_ns`, its default) before it lets a halted processor's thread sleep, and
+  learns to when the halts are short: a nap of 38 us (k15-arm's) or of 150 us left QEMU
+  at 200% of a processor for two that did nothing, all of it the host's own time; 210 us
+  and more, at 7 to 10%. Ask the host (QEMU's time in /proc), not the guest.
+- A nap in every turn that found nothing is a nap between the frames of a client that
+  is being served. With 267 us it halved what the machine does under load (handshakes,
+  64 at a time: 11,800 to 4,900 a second; requests on kept connections: 142,000 to
+  92,000; one handshake at a time: 1,850 to 550). So a processor rests only after some
+  8,000 turns without a frame (`NAPK`), which is a millisecond or two.
+- What counts as "a frame" there is every processor's business with it: the first one
+  that only passed frames on to another (`drain`) napped between them, and the other
+  one's single kept connection made 11,300 requests a second in place of 22,600.
+- With interrupts on, whatever a loader left running interrupts: the BIOS's timer comes
+  through the old interrupt controllers 18 times a second, as number 8, for which there
+  is no handler: the machine's end within 55 ms of its first nap (seen, by leaving the
+  two `out` away). They are told to pass nothing on (`setup`).
+- A test image that reaches `poll` by a way of its own must go by `napon` too
+  (`tools/wxtest.sh`'s control 12 halted for good: its timer was never told its number).
 - No GPT on the disk: its backup belongs in the disk's last sector, which the image
   can't know and where `k15` keeps the machine's identity, and firmware that misses it
   writes one there (OVMF does). An MBR partition of type 0xEF is used instead.
