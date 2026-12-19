@@ -109,3 +109,7 @@ curl http://127.0.0.1:8080/
 ```
 
 `build*/` and `cert*/` hold the server's private key and are not in git.
+
+## License
+k15 is free software under the GNU Affero General Public License, version 3
+([LICENSE](LICENSE)). Copyright (C) 2026 FileSherlock. It comes with no warranty.
